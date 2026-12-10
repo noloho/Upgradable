@@ -1,3 +1,4 @@
+import type { ReserveMode } from './data/reserve';
 // Persistent save game in localStorage.
 
 const KEY = 'upgradable.save.v1';
@@ -53,6 +54,10 @@ export interface SaveData {
   /** Layers ever reached, for first-reach bonuses. */
   layersReached: Record<number, boolean>;
   settings: { sound: boolean; shake: boolean };
+  /** Speedrun splits: start number on which each layer was first reached. */
+  layerRuns: Record<number, number>;
+  /** How the reserve tank is split (chosen in the workshop). */
+  reserveMode: ReserveMode;
 }
 
 export function newStats(): LifetimeStats {
@@ -84,6 +89,8 @@ export function newSave(): SaveData {
     flags: {},
     layersReached: { 0: true },
     settings: { sound: true, shake: true },
+    reserveMode: 'twin',
+    layerRuns: {},
   };
 }
 

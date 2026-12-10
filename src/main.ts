@@ -173,6 +173,13 @@ class Game {
           this.commit();
         } else play('nope');
         return;
+      case 'rmode':
+        if (arg === 'salvo' || arg === 'twin' || arg === 'long') {
+          s.reserveMode = arg;
+          play('buy');
+          this.commit();
+        }
+        return;
       case 'pull': {
         const res = pull(s, arg === '10' ? 10 : 1);
         if (res) {

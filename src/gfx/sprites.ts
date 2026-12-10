@@ -45,12 +45,93 @@ function skinPal(skin: Pick<SkinDef, 'body' | 'accent' | 'window'>): Record<stri
   };
 }
 
+/** Visible add-ons from upgrades. Purely cosmetic – the hitbox never changes. */
+export interface ShipGear {
+  spike: number; // Rammsporn: metal nose
+  rivets: number; // Panzerung: riveted body
+  plates: boolean; // Reaktivplatten: side plates
+  fins: boolean; // Aerodynamik: longer fins
+  thrusters: boolean; // Steuerdüsen: side nozzles
+  guns: number; // Zusatzläufe: barrels at the nose
+  nozzle: number; // Haupttriebwerk: wider / glowing nozzle
+  emitter: boolean; // Schildgenerator
+  band: boolean; // Zweite Stufe: extra stage band
+}
+
+export function shipGear(up: Record<string, number>): ShipGear {
+  const l = (id: string) => up[id] ?? 0;
+  return {
+    spike: l('ram') >= 6 ? 2 : l('ram') >= 1 ? 1 : 0,
+    rivets: l('hull') >= 12 ? 2 : l('hull') >= 5 ? 1 : 0,
+    plates: l('plating') >= 1,
+    fins: l('aero') >= 4,
+    thrusters: l('handling') >= 4,
+    guns: l('barrels') >= 3 ? 2 : l('barrels') >= 1 ? 1 : 0,
+    nozzle: l('engine') >= 15 ? 2 : l('engine') >= 10 ? 1 : 0,
+    emitter: l('shield') >= 1,
+    band: l('stage2') >= 1,
+  };
+}
+
+function gearKey(g?: ShipGear): string {
+  if (!g) return '-';
+  return `${g.spike}${g.rivets}${+g.plates}${+g.fins}${+g.thrusters}${g.guns}${g.nozzle}${+g.emitter}${+g.band}`;
+}
+
+function setPx(rows: string[], y: number, x: number, c: string) {
+  const r = rows[y];
+  rows[y] = r.slice(0, x) + c + r.slice(x + 1);
+}
+
+function gearedShip(g?: ShipGear): string[] {
+  const r = [...SHIP];
+  if (!g) return r;
+  if (g.fins) {
+    r[11] = '33311112444';
+    r[12] = '33..kgk..44';
+  }
+  if (g.band) r[10] = '..3344424..';
+  if (g.rivets >= 1) {
+    setPx(r, 7, 4, 'G');
+    setPx(r, 7, 6, 'G');
+  }
+  if (g.rivets >= 2) {
+    setPx(r, 9, 4, 'G');
+    setPx(r, 9, 6, 'G');
+  }
+  if (g.plates) for (const y of [6, 7]) {
+    setPx(r, y, 2, 'g');
+    setPx(r, y, 8, 'g');
+  }
+  if (g.thrusters) {
+    setPx(r, 9, 2, 'g');
+    setPx(r, 9, 8, 'g');
+  }
+  if (g.guns >= 1) {
+    setPx(r, 3, 2, 'g');
+    setPx(r, 3, 8, 'g');
+  }
+  if (g.guns >= 2) {
+    setPx(r, 2, 2, 'G');
+    setPx(r, 2, 8, 'G');
+  }
+  if (g.spike >= 1) setPx(r, 0, 5, 'W');
+  if (g.spike >= 2) setPx(r, 1, 5, 'G');
+  if (g.emitter) setPx(r, 9, 5, 'c');
+  if (g.nozzle >= 1) {
+    r[12] = r[12].slice(0, 3) + 'kgGgk' + r[12].slice(8);
+    r[13] = '...kgggk...';
+  }
+  if (g.nozzle >= 2) setPx(r, 13, 5, 'O');
+  return r;
+}
+
 const shipCache = new Map<string, Sprite>();
-export function shipSprite(skin: Pick<SkinDef, 'id' | 'body' | 'accent' | 'window'>, leanDir = 0): Sprite {
-  const key = `${skin.id}:${leanDir}`;
+export function shipSprite(skin: Pick<SkinDef, 'id' | 'body' | 'accent' | 'window'>, leanDir = 0, gear?: ShipGear): Sprite {
+  const key = `${skin.id}:${leanDir}:${gearKey(gear)}`;
   let s = shipCache.get(key);
   if (!s) {
-    s = sprite(lean([...SHIP], leanDir), { pal: skinPal(skin) });
+    s = sprite(lean(gearedShip(gear), leanDir), { pal: skinPal(skin) });
     shipCache.set(key, s);
   }
   return s;
@@ -418,8 +499,33 @@ const TOWER = [
   'g.g.....',
   'gg......',
 ];
-export function towerSprite(): Sprite {
-  return cached('tower', () => sprite(TOWER));
+/**
+ * Launch tower, grows with the Startrampe level:
+ * 0 = bare lattice, 1 = taller + warning lamp, 2 = service arm + hazard stripes, 3 = big gantry with antenna.
+ */
+export function towerSprite(tier = 0): Sprite {
+  return cached(`tower${tier}`, () => {
+    if (tier === 0) return sprite(TOWER);
+    const extra = tier * 8;
+    const rows: string[] = [];
+    // antenna / lamp on top
+    if (tier >= 3) rows.push('...c....', '..ccc...', '...g....');
+    rows.push(tier >= 1 ? 'RR......' : 'g.......');
+    // lattice body, a bit wider from tier 2 on
+    const h = TOWER.length - 1 + extra;
+    for (let y = 0; y < h; y++) {
+      const brace = y % 13 === 12;
+      if (tier >= 2 && (y === 6 || y === 20)) {
+        // service arm reaching towards the rocket, yellow/black
+        rows.push('ggYkYkYk');
+        continue;
+      }
+      if (brace) rows.push(tier >= 2 ? 'gggggg..' : 'gggggg..');
+      else if (tier >= 2) rows.push(y % 2 ? 'gGg.....' : 'g.Gg....');
+      else rows.push(y % 2 ? 'gg......' : 'g.g.....');
+    }
+    return sprite(rows);
+  });
 }
 
 // ───────────────────────── UI icons ─────────────────────────

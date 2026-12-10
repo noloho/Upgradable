@@ -2,6 +2,7 @@ import type { Stats } from '../stats';
 import type { SaveData } from '../save';
 import { LAYERS } from './layers';
 import { ARTIFACTS } from './artifacts';
+import { reserveText } from './reserve';
 
 export type UpgradeCategory = 'drive' | 'hull' | 'weapons' | 'tech';
 
@@ -38,7 +39,7 @@ export interface UpgradeDef {
   growth: number;
   apply: (s: Stats, lvl: number) => void;
   /** Human readable value at a level, used for “now → next”. */
-  show: (lvl: number) => string;
+  show: (lvl: number, save?: SaveData) => string;
   req?: Requirement;
   /** Hidden in the shop until unlocked. */
   secret?: boolean;
@@ -79,27 +80,25 @@ export const UPGRADES: UpgradeDef[] = [
     id: 'nitro', name: 'Nitro', icon: 'nitro', category: 'drive', key: 'LEERTASTE', max: 10, baseCost: 500, growth: 1.7,
     desc: 'Eigener Nitro-Tank. LEERTASTE halten = Extraschub, auch wenn der Haupttank leer ist.',
     apply: (s, l) => {
-      s.nitroFuel = 1.2;
-      s.nitroPower = 0.55 + 0.05 * l;
+      s.nitroFuel = 1.5;
+      s.nitroPower = 0.9 + 0.1 * l;
     },
-    show: (l) => (l === 0 ? 'gesperrt' : `+${((0.55 + 0.05 * l) * 100).toFixed(0)}% Schub`),
+    show: (l) => (l === 0 ? 'gesperrt' : `+${((0.9 + 0.1 * l) * 100).toFixed(0)}% Schub`),
     req: { layer: 1 },
   },
   {
     id: 'nitrotank', name: 'Nitro-Flaschen', icon: 'nitrotank', category: 'drive', max: 10, baseCost: 600, growth: 1.6,
     desc: 'Mehr Nitro pro Flug. Blaue Kanister füllen Nitro unterwegs auf.',
     apply: (s, l) => (s.nitroFuel += 0.35 * l),
-    show: (l) => `${(1.2 + 0.35 * l).toFixed(1)} s Nitro`,
+    show: (l) => `${(1.5 + 0.35 * l).toFixed(1)} s Nitro`,
     req: { upgrade: ['nitro', 1] },
   },
   {
-    id: 'reserve', name: 'Reserveraketen', icon: 'reserve', category: 'drive', key: 'W', max: 5, baseCost: 1500, growth: 2.1,
-    desc: 'Kleine Einweg-Raketen. W zündet eine – am besten kurz vor dem Höhepunkt.',
-    apply: (s, l) => {
-      s.reserveCharges = l;
-      s.reservePower = 1.2 + 0.08 * l;
-    },
-    show: (l) => (l === 0 ? 'keine' : `${l}× 1 s mit x${(1.2 + 0.08 * l).toFixed(2)} Schub`),
+    id: 'reserve', name: 'Reserveraketen', icon: 'reserve', category: 'drive', key: 'W', max: 8, baseCost: 1500, growth: 1.9,
+    desc: 'Eigener Reservetank. W zündet – am besten, wenn der Antrieb ausgeht. Wie der Tank aufgeteilt wird, wählst du unten.',
+    // values depend on the chosen mode, see computeStats + data/reserve.ts
+    apply: () => {},
+    show: (l, save) => reserveText(save?.reserveMode ?? 'twin', l),
     req: { layer: 2 },
   },
   {
@@ -241,13 +240,16 @@ export const UPGRADES: UpgradeDef[] = [
   // ───────────── Technik ─────────────
   {
     id: 'launchpad', name: 'Startrampe', icon: 'tower', category: 'tech', max: 12, baseCost: 100, growth: 1.55,
-    desc: 'Höhere Startgeschwindigkeit, breiteres Perfekt-Feld, langsamere Nadel.',
+    desc: 'Mehr Startgeschwindigkeit, breiteres Perfekt-Feld, langsamere Nadel. Ab Stufe 6 und nach dem Orbit: Katapult-Start über die ersten Schichten hinweg.',
     apply: (s, l) => {
+      // only counts once the 'catapult' achievement is unlocked (see computeStats)
+      s.launchSkip = 0.06 * Math.max(0, l - 5);
       s.launchSpeed += 14 * l;
       s.perfectWindow += 0.004 * l;
       s.needleSpeed *= Math.pow(0.97, l);
     },
-    show: (l) => `Perfekt-Feld ${((0.03 + 0.004 * l) * 200).toFixed(0)}%`,
+    show: (l, save) =>
+      `Feld ${((0.03 + 0.004 * l) * 200).toFixed(0)}%` + (save?.achievements['catapult'] && l > 5 ? `, Katapult ${6 * (l - 5)}% vom Rekord` : ''),
   },
   {
     id: 'handling', name: 'Steuerdüsen', icon: 'thruster', category: 'tech', max: 10, baseCost: 80, growth: 1.55,
@@ -257,9 +259,12 @@ export const UPGRADES: UpgradeDef[] = [
   },
   {
     id: 'magnet', name: 'Magnet', icon: 'magnet', category: 'tech', max: 12, baseCost: 80, growth: 1.55,
-    desc: 'Zieht Schrott, Kanister und Sternenstaub an.',
-    apply: (s, l) => (s.magnet += 22 * l),
-    show: (l) => `${40 + 22 * l} Radius`,
+    desc: 'Zieht Schrott, Kanister und Sternenstaub an – jede Stufe weiter und mit mehr Zugkraft.',
+    apply: (s, l) => {
+      s.magnet += 22 * l;
+      s.magnetPull += 0.3 * l;
+    },
+    show: (l) => `${40 + 22 * l} Radius, Zug x${(1 + 0.3 * l).toFixed(1)}`,
   },
   {
     id: 'salvage', name: 'Bergungsnetz', icon: 'coins', category: 'tech', max: 25, baseCost: 150, growth: 1.55,

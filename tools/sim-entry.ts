@@ -6,7 +6,7 @@ import { applyRun, buyUpgrade, pull } from '../src/progress';
 import { UPGRADES, upgradeCost, reqMet } from '../src/data/upgrades';
 import { LAYERS } from '../src/data/layers';
 
-export function simulate(maxRuns = 400, skill = 0.5, log = (s: string) => console.log(s)) {
+export function simulate(maxRuns = 400, skill = 0.5, log = (s: string) => console.log(s), levels = false) {
   const save = newSave();
   const firstReach: Record<number, number> = {};
   let totalTime = 0;
@@ -49,6 +49,10 @@ export function simulate(maxRuns = 400, skill = 0.5, log = (s: string) => consol
     totalTime += r.duration;
     applyRun(save, r);
     for (const li of r.newLayers) firstReach[li] = n;
+    if (levels && r.newLayers.length) {
+      const lv = UPGRADES.filter((u) => (save.upgrades[u.id] ?? 0) > 0).map((u) => `${u.name} ${save.upgrades[u.id]}`).join(', ');
+      log(`LEVELS @ run ${n} -> ${r.newLayers.map((i) => LAYERS[i].name).join('+')}: ${lv}`);
+    }
     // greedy shopping: repeatedly buy the cheapest available upgrade
     for (;;) {
       const opts = UPGRADES.filter((u) => (save.upgrades[u.id] ?? 0) < u.max && reqMet(u.req, save))

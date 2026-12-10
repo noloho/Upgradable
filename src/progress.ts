@@ -21,7 +21,10 @@ export function applyRun(save: SaveData, r: RunResult): AchievementDef[] {
   if (r.maxAlt > st.bestAlt) st.bestAlt = r.maxAlt;
   if (r.maxMeters > st.bestMeters) st.bestMeters = r.maxMeters;
   if (r.maxLayer > st.maxLayer) st.maxLayer = r.maxLayer;
-  for (const li of r.newLayers) save.layersReached[li] = true;
+  for (const li of r.newLayers) {
+    save.layersReached[li] = true;
+    save.layerRuns[li] ??= st.runs;
+  }
   st.totalKills += r.kills;
   for (const [k, v] of Object.entries(r.killsByType)) st.kills[k] = (st.kills[k] ?? 0) + v;
   st.bossKills += r.bossKills;

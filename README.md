@@ -17,7 +17,7 @@ npm run sim        # Balance-Simulation: node tools/sim.mjs <Flüge> <Skill 0..1
 | A / D, ← / →, Maus halten | Lenken |
 | S / ↓ | Schub aus (Treibstoff sparen, z. B. für dünnere Luft) |
 | Leertaste / Shift (halten) | Nitro – eigener Tank, unabhängig vom Treibstoff (Upgrade) |
-| W / ↑ | Reserverakete zünden – 1 s Extraschub pro Ladung (Upgrade) |
+| W / ↑ | Reserverakete zünden – eigener Tank, aufteilbar als Salve (4×), Doppel (2×) oder Dauerbrenner (1×) |
 | E | Schockwelle – räumt die Umgebung frei (Upgrade) |
 | F | Waffen an/aus |
 | P / Esc | Pause (Q = Flug abbrechen) |
@@ -29,7 +29,8 @@ npm run sim        # Balance-Simulation: node tools/sim.mjs <Flüge> <Skill 0..1
   plus 1 geheimes Upgrade.
 - **Waffen feuern automatisch** (Zielhilfe, Lenkraketen, Laser) – Skill heißt Positionieren, Ausweichen, Einsammeln, Timing.
 - **10 Schichten** mit eigener Physik, eigenen Gegnern und Belohnungen; die letzten zwei sind geheim.
-- **90 Erfolge** (Bronze → Platin) mit Belohnungen, davon 12 versteckte. Sie werden als Medaillen im Trophäenraum angezeigt.
+- **93 Erfolge** (Bronze → Platin) mit Belohnungen, davon 13 versteckte. Sie werden als Medaillen im Trophäenraum angezeigt.
+- **Speedrun-Splits** im Statistik-Tab: auf welchem Start jede Schicht zuerst erreicht wurde (gezählt in Starts, nicht in Zeit).
 - **10 Artefakte** (seltene Sammelobjekte pro Schicht) mit kleinen Dauerboni. Alle zusammen schalten etwas frei …
 - **Gacha:** Kosmo-Kapseln für Sternenstaub ✦ → Module (max. +10% pro Wert, gedeckelt) und Lackierungen/Abgasstrahlen.
   Pity-System (Episch ≤ 20, Legendär ≤ 80). Die **Schrottpresse** wandelt Credits in ✦ zu steigendem Preis (Grind-Ventil).

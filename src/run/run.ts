@@ -8,7 +8,7 @@ import { TRAIL_BY_ID } from '../data/modules';
 import { ENEMIES } from './enemies';
 import type { Input } from './input';
 import type { Bullet, Enemy, Floater, Missile, Particle, Pickup, PickupKind, RunResult } from './types';
-import { chance, clamp, fmt, pick, rand, weighted } from '../util';
+import { chance, clamp, fmt, fmtAlt, pick, rand, weighted } from '../util';
 
 export const FIELD_W = 720;
 export const HALF_W = FIELD_W / 2;
@@ -105,6 +105,12 @@ export class Run {
   fallT = 0;
   /** Nitro only fires after Space was released once since launch (launch press must not burn nitro). */
   private nitroArmed = false;
+  /** Launch catapult in progress: linear slow-down from a high start speed to the normal launch speed. */
+  private skip: { to: number; t: number; dur: number; vs: number; v0: number; boosterT: number; perfectT: number } | null = null;
+  /** Altitude covered by the catapult this run (world units). */
+  skipped = 0;
+  /** Credits grabbed in passing during the catapult. */
+  flyby = 0;
 
   private spawnY = 200;
   private fireT = 0;
@@ -140,6 +146,14 @@ export class Run {
   }
   get credits(): number {
     return this.creditsAlt + this.creditsKills + this.creditsPickups;
+  }
+  get skipping(): boolean {
+    return this.skip !== null;
+  }
+  /** Expected catapult height for a launch quality q (0..1), world units. */
+  skipFor(q: number, perfect: boolean): number {
+    const quality = clamp(1 - Math.abs(q - PERFECT_CENTER) / PERFECT_CENTER, 0, 1);
+    return this.save.stats.bestAlt * this.stats.launchSkip * (0.4 + 0.6 * quality) * (perfect ? 1.15 : 1);
   }
   get comboMul(): number {
     return 1 + 0.05 * Math.min(Math.max(0, this.combo - 1), this.stats.comboMax);
@@ -184,8 +198,20 @@ export class Run {
       this.perfectT = 1.5;
       this.showBanner('PERFEKTER START', '+25% Startschub', '#ffd54a');
     }
-    this.ship.vy = v0;
-    this.ship.boosterT = s.boosterTime;
+    const skipY = this.skipFor(q, this.perfect);
+    if (skipY > 120) {
+      // catapult: fly a straight line over the early layers, then hand over at normal launch speed
+      const dur = clamp(0.9 + 0.5 * Math.log10(1 + skipY / 100), 1, 2.6);
+      const T = clamp(Math.min(dur, (2 * skipY) / (2.5 * v0)), 0.4, dur);
+      this.skip = { to: skipY, t: 0, dur: T, vs: (2 * skipY) / T - v0, v0, boosterT: s.boosterTime, perfectT: this.perfectT };
+      this.perfectT = 0;
+      this.skipped = skipY;
+      if (!this.perfect) this.showBanner('KATAPULT!', `${fmtAlt(unitsToMeters(skipY))} Vorsprung`, '#7fe7ff');
+      this.events.push('stage');
+    } else {
+      this.ship.vy = v0;
+      this.ship.boosterT = s.boosterTime;
+    }
     this.phase = 'flight';
     this.phaseT = 0;
     this.shake = 6;
@@ -203,6 +229,11 @@ export class Run {
     const sh = this.ship;
     const ph = physicsAt(sh.y);
     const alive = !sh.dead;
+
+    if (this.skip) {
+      this.updateCatapult(dt, input, screenToWorldX);
+      return;
+    }
 
     // ── steering
     let dir = 0;
@@ -235,10 +266,11 @@ export class Run {
     }
     if (alive && input.wasPressed('KeyW', 'ArrowUp') && sh.reserveLeft > 0 && sh.reserveT <= 0) {
       sh.reserveLeft--;
-      sh.reserveT = 1;
+      sh.reserveT = s.reserveDur;
       this.reserveUsed++;
       this.events.push('stage');
-      this.addFloater(sh.x, sh.y - 30, 'RESERVE!', '#ffd54a');
+      if (sh.vy < 0) sh.vy *= 0.5; // the kick also catches a fall
+      this.addFloater(sh.x, sh.y - 30, s.reserveRam ? 'RAMMSCHUB!' : 'RESERVE!', '#ffd54a');
     }
     if (alive && input.wasPressed('KeyE') && sh.shockLeft > 0) this.shockwave();
 
@@ -298,16 +330,7 @@ export class Run {
 
     if (thrust > 0 && alive) this.emitExhaust(sh.nitroOn || sh.reserveT > 0, sh.boosterT > 0);
 
-    // ── progress & altitude credits
-    if (sh.y > this.maxY) {
-      const li = layerIndexAt(sh.y);
-      this.creditsAlt += (sh.y - this.maxY) * LAYERS[li].creditPerUnit * s.creditMul;
-      this.maxY = sh.y;
-      if (li > this.maxLayer) {
-        for (let k = this.maxLayer + 1; k <= li; k++) this.enterLayer(k);
-        this.maxLayer = li;
-      }
-    }
+    this.trackProgress(1);
 
     // ── shield, invulnerability, combo
     if (sh.maxShield > 0) {
@@ -346,12 +369,70 @@ export class Run {
     }
   }
 
+  /** Altitude credits + layer entries. Catapult flight pays a quarter. */
+  private trackProgress(mul: number) {
+    const sh = this.ship;
+    if (sh.y <= this.maxY) return;
+    const li = layerIndexAt(sh.y);
+    this.creditsAlt += (sh.y - this.maxY) * LAYERS[li].creditPerUnit * this.stats.creditMul * mul;
+    this.maxY = sh.y;
+    if (li > this.maxLayer) {
+      for (let k = this.maxLayer + 1; k <= li; k++) this.enterLayer(k);
+      this.maxLayer = li;
+    }
+  }
+
+  private updateCatapult(dt: number, input: Input, screenToWorldX: (px: number) => number) {
+    const sh = this.ship;
+    const k = this.skip!;
+    // a little steering so it does not feel like a cutscene
+    let dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    if (input.pointerDown && dir === 0) dir = clamp((screenToWorldX(input.pointerX) - sh.x) / 50, -1, 1);
+    sh.vx += clamp(dir * 200 - sh.vx, -900 * dt, 900 * dt);
+    sh.x = clamp(sh.x + sh.vx * dt, -HALF_W + 20, HALF_W - 20);
+    sh.tilt = clamp(sh.vx / 260, -1, 1);
+    if (!input.boost) this.nitroArmed = true;
+
+    k.t = Math.min(k.dur, k.t + dt);
+    const y = k.vs * k.t + ((k.v0 - k.vs) * k.t * k.t) / (2 * k.dur);
+    sh.vy = k.vs + ((k.v0 - k.vs) * k.t) / k.dur;
+    sh.y = Math.min(k.to, y);
+    sh.invuln = Math.max(sh.invuln, 0.4);
+    this.emitExhaust(true, true);
+    this.trackProgress(0.25);
+    this.spawnAhead();
+    this.updateEnemies(dt);
+    // flyby: everything within magnet reach gets sucked in as we race past
+    const reach = this.stats.magnet * 1.3 + 20;
+    const before = this.creditsPickups;
+    for (const p of this.pickups) {
+      if (p.taken || (p.kind !== 'scrap' && p.kind !== 'dust')) continue;
+      if (p.y < sh.y + 60 && Math.abs(p.x - sh.x) < reach) {
+        p.taken = true;
+        this.collect(p);
+        this.particles.push({ x: p.x, y: p.y, vx: (sh.x - p.x) * 4, vy: sh.vy * 0.9, life: 0.25, max: 0.25, size: 2, color: p.kind === 'dust' ? '#b07ae6' : '#ffd54a', grow: 0 });
+      }
+    }
+    this.flyby += this.creditsPickups - before;
+    this.updatePickups(dt);
+    if (k.t >= k.dur) {
+      sh.y = k.to;
+      sh.vy = k.v0;
+      sh.boosterT = k.boosterT;
+      this.perfectT = k.perfectT;
+      this.skip = null;
+      this.phaseT = 0;
+      if (this.flyby > 0) this.addFloater(sh.x, sh.y + 50, `+${fmt(this.flyby)} IM VORBEIFLUG`, '#ffd54a');
+    }
+  }
+
   private enterLayer(i: number) {
     const L = LAYERS[i];
     const first = !this.save.layersReached[i];
     if (first) this.newLayers.push(i);
     this.events.push('layer');
     if (i >= 1 && this.fuelAtClouds < 0) this.fuelAtClouds = this.ship.stage === 1 ? this.ship.fuel / this.ship.maxFuel : 0;
+    if (this.skip && !first) return;
     this.showBanner(L.name.toUpperCase(), first ? 'NEUE SCHICHT ENTDECKT' : `Schicht ${i + 1}`, first ? '#ffd54a' : '#bfe6ff');
   }
 
@@ -393,12 +474,19 @@ export class Run {
       this.spawnY += step;
       const y = this.spawnY;
       const luck = this.stats.luck;
+      const rx = () => rand(-HALF_W + 40, HALF_W - 40);
+
+      // catapult corridor: no enemies, only the loot you would have found – grab it in passing
+      if (this.skip && y < this.skip.to - 200) {
+        if (chance(0.3)) this.spawnScrap(li, rx(), y + rand(-30, 30));
+        if (chance(0.025 * luck * (1 + li * 0.15))) this.addPickup('dust', rx(), y, 1 + Math.floor(li / 3));
+        continue;
+      }
 
       const type = weighted(L.spawns, (sp) => sp[1])[0];
       this.spawnEnemy(type, li, y);
       if (chance(0.15 + li * 0.02)) this.spawnEnemy(type, li, y + rand(20, 60));
 
-      const rx = () => rand(-HALF_W + 40, HALF_W - 40);
       if (chance(0.22)) this.spawnScrap(li, rx(), y + rand(-30, 30));
       if (chance(0.06)) this.addPickup('fuel', rx(), y + rand(0, 40), 1);
       if (this.stats.nitroFuel > 0 && chance(0.045)) this.addPickup('nitro', rx(), y + rand(0, 40), 1);
@@ -734,7 +822,8 @@ export class Run {
       const dy = sh.y - p.y;
       const d = Math.hypot(dx, dy);
       if (flying && p.kind !== 'ring' && !sh.dead && d < s.magnet + p.r) {
-        const pull = 900 + Math.abs(sh.vy) * 3;
+        // stronger magnets also pull harder the closer things get
+        const pull = (900 + Math.abs(sh.vy) * 3) * s.magnetPull * (1 + (s.magnetPull - 1) * 0.5 * (1 - d / (s.magnet + p.r)));
         p.vx += (dx / (d || 1)) * pull * dt;
         p.vy += (dy / (d || 1)) * pull * dt;
         p.vx *= 0.92;
@@ -766,12 +855,21 @@ export class Run {
         break;
       }
       case 'fuel':
-        // a canister only helps while the engine still burns
-        if (sh.fuel > 0) sh.fuel = Math.min(sh.maxFuel, sh.fuel + sh.maxFuel * 0.14);
+      {
+        // a canister always counts – on an empty tank it re-lights the current stage
+        const relight = sh.fuel <= 0 && !sh.dead;
+        sh.fuel = Math.min(sh.maxFuel, sh.fuel + sh.maxFuel * 0.14);
         this.fuelPickups++;
         this.events.push('fuel');
-        this.addFloater(p.x, p.y, '+TREIBSTOFF', '#7dffb2');
+        this.addFloater(p.x, p.y, relight ? 'NEU GEZÜNDET!' : '+TREIBSTOFF', '#7dffb2');
+        if (relight && this.phase === 'ending') {
+          // caught a canister while already coasting out: the flight goes on
+          this.phase = 'flight';
+          this.fallT = 0;
+          if (this.banner?.title === 'ANTRIEB AUS') this.banner = null;
+        }
         break;
+      }
       case 'nitro':
         sh.nitro = Math.min(sh.maxNitro, sh.nitro + sh.maxNitro * 0.3);
         this.events.push('fuel');
@@ -819,6 +917,16 @@ export class Run {
       if (e.dead || e.type === 'ghost') continue;
       const rr = e.r + SHIP_R - 4;
       if ((e.x - sh.x) ** 2 + (e.y - sh.y) ** 2 > rr * rr) continue;
+      if (s.reserveRam && sh.reserveT > 0) {
+        // Salve: plough through – small things die, big ones take a beating, no damage, no slow-down
+        if (e.big) {
+          if (sh.invuln > 0) continue;
+          this.damageEnemy(e, s.ramDamage * 6, false);
+          sh.invuln = 0.3;
+        } else this.killEnemy(e, false);
+        this.shake = Math.max(this.shake, 5);
+        continue;
+      }
       if (e.big) {
         if (sh.invuln > 0) continue;
         this.damageEnemy(e, s.ramDamage * 3, false);
@@ -1007,6 +1115,8 @@ export class Run {
       shockKills: this.shockKills,
       bounces: this.bounces,
       reserveUsed: this.reserveUsed,
+      reserveAllUsed: this.stats.reserveCharges > 0 && this.ship.reserveLeft === 0,
+      skipped: this.skipped,
       shotsFired: this.shotsFired,
       wiggles: this.wiggles,
       cutTime: this.cutTime,

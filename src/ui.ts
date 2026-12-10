@@ -12,11 +12,12 @@ import {
   TRAILS, TRAIL_BY_ID, type ModuleStat,
 } from './data/modules';
 import { ARTIFACTS } from './data/artifacts';
-import { LAYERS } from './data/layers';
+import { LAYERS, unitsToMeters } from './data/layers';
+import { RESERVE_MODES, reserveText } from './data/reserve';
 import { computeStats, moduleBonuses, moduleSlots } from './stats';
 import { CRUSH_DUST, crushCost, type PullResult } from './progress';
 import { fmt, fmtAlt } from './util';
-import { STAT_ICON, artifactSprite, icon, img, medalSprite, moonSprite, shipSprite } from './gfx/sprites';
+import { STAT_ICON, artifactSprite, icon, img, medalSprite, moonSprite, shipGear, shipSprite } from './gfx/sprites';
 
 export type Tab = 'shop' | 'gacha' | 'garage' | 'trophies' | 'stats';
 
@@ -59,6 +60,7 @@ export function hangarHtml(save: SaveData, ui: UIState): string {
     <header class="topbar box">
       <div class="logo">UPGRADABLE<button class="moon" data-act="moon" aria-label="Mond">${img(moonSprite(5), 2)}</button></div>
       <div class="wallet">${cr(save.credits)}${sd(save.stardust)}</div>
+      <div class="rec"><small>START</small><b>#${save.stats.runs + 1}</b><small>${save.layerRuns[LAYERS.length - 1] ? `RAND IN ${save.layerRuns[LAYERS.length - 1]}` : 'SPEEDRUN'}</small></div>
       <div class="rec"><small>REKORD</small><b>${fmtAlt(save.stats.bestMeters)}</b><small>${esc(layerName(save, save.stats.maxLayer))}</small></div>
       <button class="btn launch" data-act="launch">STARTEN<small>LEERTASTE</small></button>
     </header>
@@ -123,12 +125,34 @@ function detailHtml(save: SaveData, u: UpgradeDef): string {
     ${u.key ? `<div class="keyhint">AKTIV · TASTE <kbd>${esc(u.key)}</kbd></div>` : ''}
     <p>${esc(u.desc)}</p>
     <div class="vals">
-      <div><small>JETZT</small><b>${esc(u.show(lvl))}</b></div>
-      ${maxed || !unlocked ? '' : `<div class="nxt"><small>NÄCHSTE STUFE</small><b>${esc(u.show(lvl + 1))}</b></div>`}
+      <div><small>JETZT</small><b>${esc(u.show(lvl, save))}</b></div>
+      ${maxed || !unlocked ? '' : `<div class="nxt"><small>NÄCHSTE STUFE</small><b>${esc(u.show(lvl + 1, save))}</b></div>`}
     </div>
     ${pips(lvl, u.max)}
     ${action}
+    ${u.id === 'reserve' && unlocked ? reservePicker(save, lvl) : ''}
+    ${u.id === 'launchpad' ? catapultInfo(save) : ''}
   </div>`;
+}
+
+/** Mode picker for the reserve tank: same tank, split three ways. */
+function reservePicker(save: SaveData, lvl: number): string {
+  const l = Math.max(1, lvl);
+  const opts = RESERVE_MODES.map(
+    (m) => `<button class="rmode ${save.reserveMode === m.id ? 'on' : ''}" data-act="rmode" data-arg="${m.id}">
+      <b>${m.name.toUpperCase()}</b><span>${esc(reserveText(m.id, l))}</span><small>${esc(m.hint)}</small></button>`,
+  ).join('');
+  return `<div class="rmodes"><small class="lbl">TANK AUFTEILEN</small>${opts}</div>`;
+}
+
+function catapultInfo(save: SaveData): string {
+  if (!save.achievements['catapult']) {
+    return `<div class="muted small">KATAPULT gesperrt: erreiche den Orbit und baue die Startrampe auf Stufe 6 aus.</div>`;
+  }
+  const s = computeStats(save);
+  const best = save.stats.bestAlt * s.launchSkip * 1.15;
+  if (best < 120) return `<div class="muted small">Katapult wirkt ab einer höheren Rekordhöhe.</div>`;
+  return `<div class="muted small">Perfekter Start katapultiert dich auf ca. <b>${fmtAlt(unitsToMeters(best))}</b> (übersprungene Strecke bringt ein Viertel der Credits).</div>`;
 }
 
 function shipSheet(save: SaveData): string {
@@ -146,6 +170,8 @@ function shipSheet(save: SaveData): string {
     ['Feuerkraft', `${dps.toFixed(0)} dps`],
     ['Krit', `${(s.crit * 100).toFixed(0)}%`],
     ['Nitro', s.nitroFuel ? `${s.nitroFuel.toFixed(1)} s` : '–'],
+    ['Reserve', s.reserveCharges ? `${s.reserveCharges}× ${s.reserveDur.toFixed(1)} s` : '–'],
+    ['Magnet', `${s.magnet.toFixed(0)} · Zug x${s.magnetPull.toFixed(1)}`],
     ['Combo', `${s.comboWindow.toFixed(1)} s · max +${s.comboMax * 5}%`],
     ['Credits', `x${s.creditMul.toFixed(2)}`],
     ['Glück', `x${s.luck.toFixed(2)}`],
@@ -155,34 +181,78 @@ function shipSheet(save: SaveData): string {
 
 // ───────────────────────── capsules ─────────────────────────
 
-function pullCard(p: PullResult, i: number): string {
+function modFx(id: string, lvl: number): string {
+  const m = MODULE_BY_ID[id];
+  if (!m) return '';
+  const v = RARITY[m.rarity].perLevel * lvl;
+  return m.stats.map((st, i) => `+${((i === 0 ? v : v / 2) * 100).toFixed(1)}% ${STAT_NAMES[st]}`).join(', ');
+}
+
+/** Soft hyphens at compound joints so long German names wrap cleanly in the narrow pull cards. */
+const JOINTS = /(kanister|mechanik|königs|schiff|blättriges|schraube|münze|spule|watte)/g;
+function softBreak(name: string): string {
+  return esc(name).split(' ').map((w) => (w.length > 10 ? w.replace(JOINTS, (j, _g, i) => (i > 2 ? '&shy;' + j : j)) : w)).join(' ');
+}
+
+/** Status line under a pull card: does this result do anything right now? */
+function pullStatus(p: PullResult, save: SaveData | null): string {
+  if (!save) return '';
+  if (p.refund) return '';
+  if (p.kind === 'module') {
+    return save.equipped.includes(p.id) ? '<span class="pstat on">AKTIV</span>' : '<span class="pstat off">LAGER</span>';
+  }
+  return p.isNew ? '<span class="pstat gar">GARAGE</span>' : '';
+}
+
+function pullCard(p: PullResult, i: number, save: SaveData | null = null): string {
   let pic = icon('question', 3);
   if (p.kind === 'module') pic = icon(STAT_ICON[MODULE_BY_ID[p.id]?.stats[0] ?? 'luck'] ?? 'question', 3);
   else if (p.kind === 'skin' && SKIN_BY_ID[p.id]) pic = img(shipSprite(SKIN_BY_ID[p.id]), 2);
   else if (p.kind === 'trail' && TRAIL_BY_ID[p.id]) pic = trailBar(TRAIL_BY_ID[p.id].colors);
   const tag = p.isNew ? 'NEU!' : p.refund ? `+${p.refund} STAUB` : p.level ? `STUFE ${p.level}` : '';
-  return `<div class="pull r-${p.rarity}" style="--rc:${RARITY[p.rarity].color};animation-delay:${i * 0.06}s">
-    <div class="ppic">${pic}</div><div class="pname">${esc(p.name)}</div><div class="ptag">${tag}</div></div>`;
+  const title = p.kind === 'module' && p.level ? ` title="${esc(modFx(p.id, p.level))}"` : '';
+  return `<div class="pull r-${p.rarity}" style="--rc:${RARITY[p.rarity].color};animation-delay:${i * 0.06}s"${title}>
+    <div class="ppic">${pic}</div><div class="pname">${softBreak(p.name)}</div><div class="ptag">${tag}</div>${pullStatus(p, save)}</div>`;
+}
+
+/** One-line recap of the last pull so it is obvious what changed and what still needs equipping. */
+function pullSummary(res: PullResult[], save: SaveData): string {
+  const mods = res.filter((p) => p.kind === 'module' && !p.refund);
+  const ids = [...new Set(mods.map((p) => p.id))];
+  const active = ids.filter((id) => save.equipped.includes(id)).length;
+  const stored = ids.length - active;
+  const cos = res.filter((p) => p.kind !== 'module' && p.isNew).length;
+  const dust = res.reduce((a, p) => a + (p.refund ?? 0), 0);
+  const parts: string[] = [];
+  if (ids.length) parts.push(`<b>${ids.length}</b> Module verbessert, davon <b>${active}</b> aktiv`);
+  if (cos) parts.push(`<b>${cos}</b> neue Lackierung${cos > 1 ? 'en' : ''} in der Garage`);
+  if (dust) parts.push(`<b>+${dust}</b> Staub für Doppelte`);
+  let txt = parts.join(' · ') + '.';
+  if (stored > 0) txt += ` <span class="warn">${stored} ${stored > 1 ? 'liegen' : 'liegt'} im Lager und ${stored > 1 ? 'wirken' : 'wirkt'} erst, wenn du ${stored > 1 ? 'sie' : 'es'} rechts ausrüstest (gelb markiert).</span>`;
+  return `<div class="pullsum">${txt}</div>`;
 }
 
 function gachaHtml(save: SaveData, ui: UIState): string {
   const slots = moduleSlots(save);
   const bonus = moduleBonuses(save);
   const pulls = ui.lastPull
-    ? `<div class="pulls">${ui.lastPull.map(pullCard).join('')}</div>`
+    ? `<div class="pulls">${ui.lastPull.map((p, i) => pullCard(p, i, save)).join('')}</div>${pullSummary(ui.lastPull, save)}`
     : `<div class="pulls empty">Kosmo-Kapseln enthalten <b>Module</b> (kleine Boni, max. +${MODULE_CAP * 100}% pro Wert) und <b>Lackierungen</b>.<br>Sternenstaub findest du im Flug, bei Erfolgen und neuen Schichten – oder in der Schrottpresse.</div>`;
 
   const owned = MODULES.filter((m) => (save.modules[m.id] ?? 0) > 0);
+  const freshMods = (ui.lastPull ?? []).filter((p) => p.kind === 'module' && !p.refund);
+  const fresh = new Set(freshMods.map((p) => p.id));
+  const brandNew = new Set(freshMods.filter((p) => p.isNew).map((p) => p.id));
   const modList = MODULES.map((m) => {
     const lvl = save.modules[m.id] ?? 0;
     const rc = RARITY[m.rarity].color;
     if (!lvl) return `<div class="mod unknown" style="--rc:${rc}"><div class="mpic">${icon('question', 3)}</div><div class="mname">${RARITY[m.rarity].name}</div></div>`;
     const eq = save.equipped.includes(m.id);
-    const v = RARITY[m.rarity].perLevel * lvl;
-    const fx = m.stats.map((st, i) => `+${((i === 0 ? v : v / 2) * 100).toFixed(1)}% ${STAT_NAMES[st]}`).join(', ');
-    return `<button class="mod ${eq ? 'eq' : ''}" style="--rc:${rc}" data-act="equip" data-arg="${m.id}" title="${esc(fx)}">
+    const fx = modFx(m.id, lvl);
+    const isFresh = fresh.has(m.id);
+    return `<button class="mod ${eq ? 'eq' : ''} ${isFresh ? 'fresh' : ''}" style="--rc:${rc}" data-act="equip" data-arg="${m.id}" title="${esc(fx)}">
       <div class="mpic">${icon(STAT_ICON[m.stats[0]] ?? 'question', 3)}${m.stats[1] ? `<span class="sub">${icon(STAT_ICON[m.stats[1]] ?? 'question', 1)}</span>` : ''}</div>
-      <div class="mname">${esc(m.name)}</div>${pips(lvl, MODULE_MAX_LEVEL)}<div class="mfx">${esc(fx)}</div>${eq ? '<span class="eqtag">AKTIV</span>' : ''}</button>`;
+      <div class="mname">${esc(m.name)}</div>${pips(lvl, MODULE_MAX_LEVEL)}<div class="mfx">${esc(fx)}</div>${eq ? '<span class="eqtag">AKTIV</span>' : ''}${isFresh ? `<span class="freshtag">${brandNew.has(m.id) ? 'NEU' : 'STUFE ↑'}</span>` : ''}</button>`;
   }).join('');
 
   const bonusRows =
@@ -228,7 +298,7 @@ function garageHtml(save: SaveData): string {
     if (!own)
       return `<div class="skin locked" style="--rc:${rc}"><div class="spic">${icon('question', 3)}</div><b>${secret ? '???' : esc(s.name)}</b><small>${secret ? 'GEHEIM' : 'KAPSEL · ' + RARITY[s.rarity].name}</small></div>`;
     return `<button class="skin ${on ? 'on' : ''}" style="--rc:${rc}" data-act="skin" data-arg="${s.id}">
-      <div class="spic">${img(shipSprite(s), 4)}</div><b>${esc(s.name)}</b><small>${RARITY[s.rarity].name}</small></button>`;
+      <div class="spic">${img(shipSprite(s, 0, shipGear(save.upgrades)), 4)}</div><b>${esc(s.name)}</b><small>${RARITY[s.rarity].name}</small></button>`;
   }).join('');
   const trails = TRAILS.map((t) => {
     const own = save.trails[t.id];
@@ -323,6 +393,14 @@ function statsHtml(save: SaveData): string {
   return `
   <div class="stats">
     <div class="statgrid">${rows.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
+    <h3>SPEEDRUN <span class="muted">· gezählt in Starts, nicht in Zeit</span></h3>
+    <div class="splits">${LAYERS.map((L, i) => {
+      const n = save.layerRuns[i];
+      const reached = save.layersReached[i];
+      const prev = i > 0 ? save.layerRuns[i - 1] : undefined;
+      const delta = n !== undefined && prev !== undefined && i > 0 ? `<small>+${n - prev}</small>` : '';
+      return `<div class="${reached ? '' : 'todo'}"><span>${esc(reached || !L.secret ? L.name : '???')}</span><b>${i === 0 ? 'START' : n !== undefined ? `#${n}` : reached ? '✓' : '–'}</b>${delta}</div>`;
+    }).join('')}</div>
     <h3>STEUERUNG</h3>
     <div class="keys">${keys.map(([k, v]) => `<div><kbd>${k}</kbd><span>${v}</span></div>`).join('')}</div>
     <h3>EINSTELLUNGEN</h3>
@@ -344,7 +422,7 @@ function statsHtml(save: SaveData): string {
 export function resultsHtml(save: SaveData, r: RunResult, achs: AchievementDef[]): string {
   const line = (k: string, v: number) => (v > 0 ? `<div class="rline"><span>${k}</span><b>+${fmt(v)}</b></div>` : '');
   const layers = r.newLayers
-    .map((i) => `<div class="news">${icon('flag', 2)}<span>Neue Schicht: <b>${esc(LAYERS[i].name)}</b></span>${cr(LAYERS[i].firstReach.credits)}${LAYERS[i].firstReach.stardust ? sd(LAYERS[i].firstReach.stardust) : ''}</div>`)
+    .map((i) => `<div class="news">${icon('flag', 2)}<span>Neue Schicht: <b>${esc(LAYERS[i].name)}</b>${save.layerRuns[i] ? ` <small>in Start #${save.layerRuns[i]}</small>` : ''}</span>${cr(LAYERS[i].firstReach.credits)}${LAYERS[i].firstReach.stardust ? sd(LAYERS[i].firstReach.stardust) : ''}</div>`)
     .join('');
   const arts = r.artifacts
     .map((id) => {

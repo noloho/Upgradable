@@ -28,6 +28,10 @@ export interface RunResult {
   shockKills: number;
   bounces: number;
   reserveUsed: number;
+  /** Every reserve charge was fired this run. */
+  reserveAllUsed: boolean;
+  /** Altitude covered by the launch catapult (world units). */
+  skipped: number;
   shotsFired: number;
   wiggles: number;
   /** Seconds the engine was deliberately switched off while fuel was left. */

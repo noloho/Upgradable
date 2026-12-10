@@ -1,3 +1,4 @@
+import { reserveSpec } from './data/reserve';
 // Derive the ship's effective stats from upgrades, artifacts and equipped modules.
 
 import type { SaveData } from './save';
@@ -23,6 +24,8 @@ export interface Stats {
   missileCooldown: number;
   laserDps: number;
   magnet: number;
+  /** Magnet pull strength multiplier (how fast things fly to you). */
+  magnetPull: number;
   handling: number;
   creditMul: number;
   fuelPerKill: number;
@@ -36,6 +39,12 @@ export interface Stats {
   nitroPower: number; // fraction of thrust added while nitro burns
   reserveCharges: number;
   reservePower: number;
+  /** Burn time per reserve charge, seconds. */
+  reserveDur: number;
+  /** Salvo mode: ram through enemies while a reserve charge burns. */
+  reserveRam: boolean;
+  /** Launch catapult: fraction of the personal best altitude skipped at launch. */
+  launchSkip: number;
   shockCharges: number;
   shockRadius: number;
   shockBig: number; // fraction of max hp dealt to big enemies
@@ -54,9 +63,9 @@ export function baseStats(): Stats {
   return {
     thrust: 120, fuel: 4, burnRate: 1, drag: 1, hp: 30, armor: 0, shield: 0, shieldRegen: 0,
     damage: 5, fireRate: 2, barrels: 1, crit: 0.02, missileCount: 0, missileDamage: 0, missileCooldown: 99,
-    laserDps: 0, magnet: 40, handling: 1, creditMul: 1, fuelPerKill: 0, luck: 1, launchSpeed: 0,
+    laserDps: 0, magnet: 40, magnetPull: 1, handling: 1, creditMul: 1, fuelPerKill: 0, luck: 1, launchSpeed: 0,
     perfectWindow: 0.03, boosterThrust: 0, boosterTime: 0, stage2Fuel: 0, stage2Thrust: 1,
-    needleSpeed: 0.85, nitroFuel: 0, nitroPower: 0, reserveCharges: 0, reservePower: 0, shockCharges: 0, shockRadius: 0, shockBig: 0,
+    needleSpeed: 0.85, nitroFuel: 0, nitroPower: 0, reserveCharges: 0, reservePower: 0, reserveDur: 0, reserveRam: false, launchSkip: 0, shockCharges: 0, shockRadius: 0, shockBig: 0,
     bounce: 0, comboWindow: 1, comboMax: 4, wingmanDmg: 0, wingmanRate: 0,
     ramDamage: 3, ramSlow: 0.35,
   };
@@ -92,6 +101,17 @@ export function computeStats(save: SaveData): Stats {
     const lvl = save.upgrades[u.id] ?? 0;
     if (lvl > 0) u.apply(s, lvl);
   }
+  // the catapult is a mid-game unlock
+  if (!save.achievements['catapult']) s.launchSkip = 0;
+  // reserve rockets: the level fills the tank, the chosen mode splits it
+  const rl = save.upgrades['reserve'] ?? 0;
+  if (rl > 0) {
+    const r = reserveSpec(save.reserveMode, rl);
+    s.reserveCharges = r.charges;
+    s.reserveDur = r.dur;
+    s.reservePower = r.power;
+    s.reserveRam = r.ram;
+  }
   // artifacts: small permanent percentages
   for (const a of ARTIFACTS) {
     if (!save.artifacts[a.id]) continue;
@@ -117,6 +137,7 @@ export function computeStats(save: SaveData): Stats {
   s.creditMul *= 1 + m.credits;
   s.drag *= 1 - m.drag;
   s.magnet *= 1 + m.magnet;
+  s.magnetPull *= 1 + m.magnet;
   s.luck *= 1 + m.luck;
   s.crit += m.crit;
   s.shield *= 1 + m.shield;

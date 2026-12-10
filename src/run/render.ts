@@ -1,7 +1,7 @@
 // Pixel-art renderer. The game is drawn into a small low-res canvas (1 px = 3 world units)
 // which CSS scales up by an integer factor with `image-rendering: pixelated`.
 
-import { LAYERS, layerIndexAt, layerProgress } from '../data/layers';
+import { LAYERS, layerIndexAt, layerProgress, unitsToMeters } from '../data/layers';
 import { SKIN_BY_ID, type SkinDef } from '../data/modules';
 import type { SaveData } from '../save';
 import { HALF_W, PERFECT_CENTER, SHIP_SCREEN, ladderPos, type Run } from './run';
@@ -10,12 +10,14 @@ import { clamp, fmt, fmtAlt, hexToRgb, mixColor } from '../util';
 import { hash, ring, disc, shadeHex, type Sprite } from '../gfx/pixel';
 import { drawText, textWidth } from '../gfx/font';
 import {
-  artifactSprite, boosterSprite, cloudSprite, enemySprite, flashOf, iconSprite, moonSprite, pickupSprite, shipSprite, towerSprite,
+  artifactSprite, boosterSprite, cloudSprite, enemySprite, flashOf, iconSprite, moonSprite, pickupSprite, shipGear, shipSprite, towerSprite,
 } from '../gfx/sprites';
 
 /** World units per buffer pixel. */
 export const U = 3;
 const TARGET_H = 340;
+/** Fuel bar colour per rocket stage (index = stage - 1). */
+const STAGE_COLORS = ['#2f8f4e', '#3fa0c8'];
 
 const STARS = Array.from({ length: 220 }, (_, i) => ({
   x: hash(i * 3.1), y: hash(i * 7.7), big: hash(i * 1.3) > 0.88, d: 0.02 + hash(i * 5.9) * 0.08, tw: hash(i * 9.1) * 6,
@@ -83,7 +85,8 @@ export class Renderer {
 
     this.drawSky(run);
     this.drawDecor(run);
-    this.drawGround();
+    this.drawGround(run);
+    if (run.skipping) this.drawSpeedLines(run);
 
     for (const p of run.pickups) this.drawPickup(p, run.time);
     for (const e of run.enemies) if (!e.dead) this.drawEnemy(e, run.time);
@@ -99,13 +102,27 @@ export class Renderer {
     this.drawHud(run, save);
   }
 
+  /** Catapult flight: streaks rushing past, denser the faster we go. */
+  private drawSpeedLines(run: Run) {
+    const ctx = this.ctx;
+    const n = 26;
+    const speed = Math.min(1, run.ship.vy / 3000);
+    for (let i = 0; i < n; i++) {
+      const x = Math.floor(hash(i * 7.3) * this.W);
+      const len = 12 + Math.floor(hash(i * 3.1) * 30 * (0.4 + speed));
+      const y = Math.floor((((hash(i * 1.7) * this.H + run.time * (400 + 900 * speed)) % (this.H + len)) - len));
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.55)' : 'rgba(191,230,255,0.3)';
+      ctx.fillRect(x, y, 1, len);
+    }
+  }
+
   /** Idle hangar background: the ship waiting on the pad. */
   drawMenu(run: Run, save: SaveData) {
     this.camTop = run.ship.y + this.H * U * 0.82;
     this.shakeX = this.shakeY = 0;
     this.drawSky(run);
     this.drawDecor(run);
-    this.drawGround();
+    this.drawGround(run);
     this.drawShip(run, SKIN_BY_ID[save.skin] ?? SKIN_BY_ID['default']);
   }
 
@@ -287,9 +304,12 @@ export class Renderer {
     }
   }
 
-  private drawGround() {
-    const gy = this.sy(0);
-    if (gy > this.H + 40) return;
+  private drawGround(run: Run) {
+    // ship sprites are centred on their position, so the ground sits half a ship lower
+    const gy = this.sy(0) + 7;
+    if (gy > this.H + 80) return;
+    const lp = run.save.upgrades['launchpad'] ?? 0;
+    const tier = lp >= 9 ? 3 : lp >= 6 ? 2 : lp >= 3 ? 1 : 0;
     const ctx = this.ctx;
     const W = this.W;
     // two ranges of hills
@@ -318,9 +338,9 @@ export class Renderer {
       ctx.fillStyle = '#563b28';
       ctx.fillRect(x + (Math.floor(hash(x) * 3)), gy + 6 + Math.floor(hash(x * 3) * 10), 1, 1);
     }
-    // launch pad
-    const l = this.sx(-70);
-    const r = this.sx(70);
+    // launch pad (wider with better launchpad)
+    const l = this.sx(-70 - tier * 12);
+    const r = this.sx(70 + tier * 12);
     ctx.fillStyle = '#14121c';
     ctx.fillRect(l - 1, gy - 5, r - l + 2, 6);
     ctx.fillStyle = '#8f8ca0';
@@ -331,8 +351,31 @@ export class Renderer {
       ctx.fillStyle = '#ffd54a';
       ctx.fillRect(x, gy - 4, 3, 1);
     }
-    const tower = towerSprite();
-    ctx.drawImage(tower, this.sx(-62) - 2, gy - 4 - tower.height);
+    const tower = towerSprite(tier);
+    const tx = this.sx(-62) - 2;
+    const ty = gy - 4 - tower.height;
+    ctx.drawImage(tower, tx, ty);
+    if (tier >= 1 && Math.floor(run.time * 2) % 2 === 0) {
+      // blinking warning lamp
+      ctx.fillStyle = '#ff6a4d';
+      ctx.fillRect(tx + 1, ty + (tier >= 3 ? 4 : 1), 2, 1);
+    }
+    if (tier >= 2) {
+      // catapult rails either side of the rocket
+      const rh = 18 + (tier - 2) * 10;
+      for (const side of [-1, 1]) {
+        const rx = this.sx(side * 27);
+        ctx.fillStyle = '#14121c';
+        ctx.fillRect(rx - 1, gy - 4 - rh, 3, rh);
+        ctx.fillStyle = '#8f8ca0';
+        ctx.fillRect(rx, gy - 4 - rh, 1, rh);
+        for (let k = 3; k < rh; k += 5) {
+          const lit = tier >= 3 && Math.floor(run.time * 6 - k / 5) % 3 === 0;
+          ctx.fillStyle = tier >= 3 ? (lit ? '#ffffff' : '#7fe7ff') : '#ffd54a';
+          ctx.fillRect(rx - 1, gy - 4 - k, 3, 1);
+        }
+      }
+    }
   }
 
   private drawFieldEdges() {
@@ -361,7 +404,7 @@ export class Renderer {
     const x = this.sx(sh.x);
     const y = this.sy(sh.y);
     const leanDir = sh.tilt > 0.35 ? 1 : sh.tilt < -0.35 ? -1 : 0;
-    const spr = shipSprite(skin, leanDir);
+    const spr = shipSprite(skin, leanDir, shipGear(run.save.upgrades));
     const bottom = y + Math.floor(spr.height / 2);
 
     // exhaust flame
@@ -623,6 +666,39 @@ export class Renderer {
     drawText(ctx, label, x + 3, y + 1, '#ffffff');
   }
 
+  /**
+   * Small vertical tanks next to the fuel bar, one per rocket stage (bottom stage first):
+   * spent = empty, burning = fill level + blinking frame, waiting = full.
+   */
+  private stagePips(x: number, y: number, stages: number, current: number, frac: number, time: number) {
+    const ctx = this.ctx;
+    for (let i = 0; i < stages; i++) {
+      const px = x + i * 8;
+      const n = i + 1;
+      const color = STAGE_COLORS[i];
+      const burning = n === current;
+      ctx.fillStyle = burning && Math.floor(time * 4) % 2 === 0 ? '#ffffff' : '#14121c';
+      ctx.fillRect(px - 1, y - 1, 8, 11);
+      ctx.fillStyle = '#2b2838';
+      ctx.fillRect(px, y, 6, 9);
+      const fill = n < current ? 0 : burning ? Math.ceil(9 * clamp(frac, 0, 1)) : 9;
+      if (fill > 0) {
+        ctx.fillStyle = color;
+        ctx.fillRect(px, y + 9 - fill, 6, fill);
+        ctx.fillStyle = shadeHex(color, 1.3);
+        ctx.fillRect(px, y + 9 - fill, 1, fill);
+      }
+      if (n < current) {
+        // burnt-out stage: dim cross
+        ctx.fillStyle = '#565466';
+        for (let k = 0; k < 5; k++) {
+          ctx.fillRect(px + 1 + k, y + 2 + k, 1, 1);
+          ctx.fillRect(px + 5 - k, y + 2 + k, 1, 1);
+        }
+      }
+    }
+  }
+
   private drawHud(run: Run, save: SaveData) {
     const ctx = this.ctx;
     const sh = run.ship;
@@ -640,6 +716,7 @@ export class Renderer {
     drawText(ctx, `${run.stardust}`, 68, 36, '#b07ae6');
     this.blit(iconSprite('crosshair'), 94, 39);
     drawText(ctx, `${run.kills}`, 101, 36, '#ff6a4d');
+    drawText(ctx, `START #${save.stats.runs + 1}`, 6, 51, '#c2bfd0', { outline: '#14121c' });
 
     // bars, bottom center
     const bw = Math.min(150, W - 16);
@@ -651,7 +728,13 @@ export class Renderer {
     };
     bar(sh.hp / sh.maxHp, '#c23a3a', `HÜLLE ${Math.ceil(sh.hp)}/${Math.round(sh.maxHp)}`);
     if (sh.maxShield > 0) bar(sh.shield / sh.maxShield, '#4f8ee8', `SCHILD ${Math.ceil(sh.shield)}`);
-    bar(sh.fuel / sh.maxFuel, sh.stage === 2 ? '#3fa0c8' : '#2f8f4e', `${sh.stage === 2 ? 'STUFE 2' : 'TREIBSTOFF'} ${sh.fuel.toFixed(1)}S`);
+    const stages = run.stats.stage2Fuel > 0 ? 2 : 1;
+    if (stages > 1) this.stagePips(bx + bw + 4, by, stages, sh.stage, sh.fuel / sh.maxFuel, run.time);
+    bar(
+      sh.fuel / sh.maxFuel,
+      STAGE_COLORS[sh.stage - 1],
+      `${stages > 1 ? `STUFE ${sh.stage}/${stages}` : 'TREIBSTOFF'} ${sh.fuel.toFixed(1)}S`,
+    );
     if (sh.maxNitro > 0) bar(sh.nitro / sh.maxNitro, sh.nitroOn ? '#8fd8ff' : '#2c4f9e', `NITRO [LEER] ${sh.nitro.toFixed(1)}S`);
     if (sh.boosterT > 0) bar(sh.boosterT / Math.max(0.01, run.stats.boosterTime), '#b07a2e', 'BOOSTER');
 
@@ -663,10 +746,16 @@ export class Renderer {
       ax += 7;
       for (let i = 0; i < run.stats.reserveCharges; i++) {
         const on = i < sh.reserveLeft;
+        const burning = i === sh.reserveLeft && sh.reserveT > 0;
         ctx.fillStyle = '#14121c';
         ctx.fillRect(ax, ay, 5, 7);
         ctx.fillStyle = on ? '#ff6a4d' : '#565466';
         ctx.fillRect(ax + 1, ay + 1, 3, 5);
+        if (burning) {
+          const f = Math.ceil(5 * clamp(sh.reserveT / Math.max(0.01, run.stats.reserveDur), 0, 1));
+          ctx.fillStyle = '#ffd54a';
+          ctx.fillRect(ax + 1, ay + 6 - f, 3, f);
+        }
         ax += 6;
       }
       ax += 4;
@@ -800,7 +889,13 @@ export class Renderer {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(nx - 1, y - 4, 3, h + 8);
       drawText(ctx, 'LEERTASTE ODER KLICK', this.cx, y + h + 15, '#ffffff', { align: 'center', outline: '#14121c' });
-      if (save.stats.runs < 6) drawText(ctx, 'TIPP: DIE HINDERNISSE FLIEGEN SCHON - TIME DEINEN START', this.cx, y + h + 26, '#c2bfd0', { align: 'center', outline: '#14121c' });
+      const sk = run.skipFor(run.charge, Math.abs(run.charge - PERFECT_CENTER) <= run.stats.perfectWindow);
+      let ty = y + h + 26;
+      if (sk > 120) {
+        drawText(ctx, `KATAPULT BIS ${fmtAlt(unitsToMeters(sk)).toUpperCase()}`, this.cx, ty, '#7fe7ff', { align: 'center', outline: '#14121c' });
+        ty += 11;
+      }
+      if (save.stats.runs < 6) drawText(ctx, 'TIPP: DIE HINDERNISSE FLIEGEN SCHON - TIME DEINEN START', this.cx, ty, '#c2bfd0', { align: 'center', outline: '#14121c' });
     }
   }
 }

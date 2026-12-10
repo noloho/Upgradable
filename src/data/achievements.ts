@@ -186,8 +186,20 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     [60, 900], (s) => s.stats.nitroTime, (g) => `Brenne insgesamt ${g} s Nitro.`,
     [{ stardust: 10 }, { stardust: 40 }]),
   {
+    id: 'catapult', name: 'Katapult', desc: 'Erreiche den Orbit und baue die Startrampe auf Stufe 6 aus. Schaltet den Katapult-Start frei.', category: 'height', tier: 'silver',
+    reward: { stardust: 30 }, check: (s) => s.stats.maxLayer >= 5 && (s.upgrades['launchpad'] ?? 0) >= 6,
+  },
+  {
+    id: 'speed100', name: 'Eiliger Entdecker', desc: 'Erreiche den Rand der Karte in höchstens 100 Starts.', category: 'skill', tier: 'silver',
+    reward: { stardust: 50 }, check: (s) => (s.layerRuns[LAYERS.length - 1] ?? Infinity) <= 100,
+  },
+  {
+    id: 'speed70', name: 'Speedrunner', desc: 'Erreiche den Rand der Karte in höchstens 70 Starts.', category: 'skill', tier: 'gold', hidden: true,
+    reward: { stardust: 120 }, check: (s) => (s.layerRuns[LAYERS.length - 1] ?? Infinity) <= 70,
+  },
+  {
     id: 'clutch', name: 'Rettung in letzter Sekunde', desc: 'Zünde alle Reserveraketen in einem Flug und erreiche dabei eine neue Schicht.', category: 'skill', tier: 'gold',
-    reward: { stardust: 40 }, check: (s, r) => !!r && r.reserveUsed >= 3 && r.reserveUsed >= (s.upgrades['reserve'] ?? 0) && r.newLayers.length > 0,
+    reward: { stardust: 40 }, check: (_s, r) => !!r && r.reserveAllUsed && r.newLayers.length > 0,
   },
 
   // ───── Geheim ─────
