@@ -1,0 +1,65 @@
+// Small shared helpers: math, random, formatting.
+
+export const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+export const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
+export const randInt = (lo: number, hi: number) => Math.floor(rand(lo, hi + 1));
+export const chance = (p: number) => Math.random() < p;
+export const pick = <T>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
+
+/** Weighted random pick. */
+export function weighted<T>(items: readonly T[], weight: (t: T) => number): T {
+  let total = 0;
+  for (const it of items) total += weight(it);
+  let r = Math.random() * total;
+  for (const it of items) {
+    r -= weight(it);
+    if (r <= 0) return it;
+  }
+  return items[items.length - 1];
+}
+
+const SUFFIX = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi'];
+/** 1234 -> "1.23K" */
+export function fmt(n: number): string {
+  if (!isFinite(n)) return '∞';
+  const neg = n < 0;
+  n = Math.abs(n);
+  if (n < 1000) return (neg ? '-' : '') + (n < 10 && n % 1 !== 0 ? n.toFixed(1) : Math.floor(n).toString());
+  let i = 0;
+  while (n >= 1000 && i < SUFFIX.length - 1) {
+    n /= 1000;
+    i++;
+  }
+  const s = n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2);
+  return (neg ? '-' : '') + s + SUFFIX[i];
+}
+
+export function fmtAlt(meters: number): string {
+  if (meters < 1000) return `${Math.floor(meters)} m`;
+  const km = meters / 1000;
+  if (km < 100) return `${km.toFixed(2)} km`;
+  return `${fmt(km)} km`;
+}
+
+export function pct(v: number, digits = 0): string {
+  return `${(v * 100).toFixed(digits)}%`;
+}
+
+export function hexToRgb(hex: string): [number, number, number] {
+  if (hex.startsWith('rgb')) {
+    const [r, g, b] = hex.replace(/[^\d,]/g, '').split(',').map(Number);
+    return [r, g, b];
+  }
+  const h = hex.replace('#', '');
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+
+export function mixColor(a: string, b: string, t: number): string {
+  const [r1, g1, b1] = hexToRgb(a);
+  const [r2, g2, b2] = hexToRgb(b);
+  const r = Math.round(lerp(r1, r2, t));
+  const g = Math.round(lerp(g1, g2, t));
+  const bl = Math.round(lerp(b1, b2, t));
+  return `rgb(${r},${g},${bl})`;
+}
