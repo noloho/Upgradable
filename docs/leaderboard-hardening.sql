@@ -32,11 +32,6 @@ begin
   if (select count(*) from public.scores where created_at > now() - interval '1 minute') >= 200 then
     raise exception 'leaderboard busy, try again later';
   end if;
-  if new.board = 'height' and exists (
-      select 1 from public.scores
-      where board = 'height' and lower(name) = lower(new.name) and run = new.run) then
-    raise exception 'this flight is already on the board';
-  end if;
   return new;
 end $$;
 

@@ -20,5 +20,5 @@ im Supabase-Dashboard unter **Table Editor → scores** löschen.
 
 Zusätzlich einmal [`leaderboard-hardening.sql`](leaderboard-hardening.sql) im SQL Editor ausführen. Danach lehnt Supabase ab:
 Höhen über dem Rand der Karte, Endlos-Strecken, die nicht zum Sektor passen oder über 1.000.000 km liegen,
-zurückdatierte Einträge, mehr als 8 Einträge pro Name und Minute und denselben Flug doppelt.
+zurückdatierte Einträge, und mehr als 8 Einträge pro Name und Minute (200 insgesamt).
 Wer gezielt fälscht (z. B. plausible Werte von Hand schickt), kommt trotzdem durch: solche Einträge im Table Editor löschen.
