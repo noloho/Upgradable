@@ -15,3 +15,10 @@ Den **Secret key** (`sb_secret_…` / `service_role`) niemals ins Spiel eintrage
 
 Hinweis: Wie bei jedem Browserspiel lassen sich Punkte mit etwas Aufwand fälschen. Einzelne Einträge kannst du
 im Supabase-Dashboard unter **Table Editor → scores** löschen.
+
+## Schutz vor plumpen Fakes
+
+Zusätzlich einmal [`leaderboard-hardening.sql`](leaderboard-hardening.sql) im SQL Editor ausführen. Danach lehnt Supabase ab:
+Höhen über dem Rand der Karte, Endlos-Strecken, die nicht zum Sektor passen oder über 1.000.000 km liegen,
+zurückdatierte Einträge, mehr als 8 Einträge pro Name und Minute und denselben Flug doppelt.
+Wer gezielt fälscht (z. B. plausible Werte von Hand schickt), kommt trotzdem durch: solche Einträge im Table Editor löschen.
