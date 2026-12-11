@@ -209,8 +209,11 @@ export class Run {
   private updateCountdown(dt: number, input: Input) {
     this.updateEnemies(dt);
     this.updatePickups(dt);
+    const go = input.wasPressed('Space', 'Enter', 'KeyW', 'ArrowUp') || input.clicked;
+    // a press before the needle runs starts it right away instead of being swallowed
+    if (go && this.phaseT < CHARGE_DELAY) this.phaseT = CHARGE_DELAY;
     const t = this.phaseT - CHARGE_DELAY;
-    if (t < 0) {
+    if (t <= 0) {
       this.charge = 0;
       return;
     }

@@ -98,6 +98,9 @@ class Game {
   private startRun() {
     this.run = new Run(this.save, computeStats(this.save), this.save.settings.autoEndless ? 'endless' : 'ask');
     this.edgeShown = false;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    window.focus();
+    this.input.consume(); // the key that started the flight must not count as the launch press
     this.screen = 'run';
     this.acc = 0;
     this.root.innerHTML = '';
@@ -206,6 +209,8 @@ class Game {
   private onClick(e: MouseEvent) {
     const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
     if (!el || el instanceof HTMLInputElement) return;
+    // a clicked button keeps the focus and would swallow the next Space as another click
+    if (el instanceof HTMLButtonElement) el.blur();
     const act = el.dataset.act!;
     const arg = el.dataset.arg ?? '';
     const s = this.save;
@@ -332,6 +337,7 @@ class Game {
     const tgt = e.target as HTMLElement | null;
     if (tgt?.tagName === 'INPUT') {
       if (e.code === 'Enter' && (tgt as HTMLInputElement).dataset.act === 'name') this.setName();
+      if (e.code === 'Escape') tgt.blur();
       return;
     }
     if (this.screen === 'hangar') {
