@@ -95,7 +95,7 @@ function headers(): Record<string, string> {
   return h;
 }
 
-const api = (path: string) => `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/${path}`;
+const api = (path: string) => `${SUPABASE_URL.replace(/\/+$/, '').replace(/\/rest\/v1$/, '')}/rest/v1/${path}`;
 
 /** Best flight per name on one board, from the shared online leaderboard. */
 export async function fetchOnline(id: BoardId): Promise<BoardEntry[]> {
