@@ -10,7 +10,8 @@ import type { RunResult } from './run/types';
 import type { AchievementDef } from './data/achievements';
 import { applyRun, buyUpgrade, checkAchievements, crush, migrateSave, pull, toggleEquip } from './progress';
 import { play, setSound } from './sfx';
-import { hangarHtml, resultsHtml, achievementToast, pullToast, toast, type UIState, type Tab } from './ui';
+import { hangarHtml, resultsHtml, edgePromptHtml, achievementToast, pullToast, toast, type UIState, type Tab, type ResultBoard } from './ui';
+import { cleanName, entriesFor, submit, type BoardEntry, type BoardId } from './leaderboard';
 import { icon } from './gfx/sprites';
 
 type Screen = 'hangar' | 'run' | 'results';
@@ -28,6 +29,10 @@ class Game {
   ui: UIState = { tab: 'shop', sel: 'engine', trophyCat: 'all', lastPull: null };
   result: RunResult | null = null;
   resultAchs: AchievementDef[] = [];
+  resultBoard: ResultBoard = { ranks: null, needName: false };
+  /** Leaderboard entries of the last flight, waiting for a name. */
+  private pendingEntries: Array<[BoardId, Omit<BoardEntry, 'name'>]> = [];
+  private edgeShown = false;
   private acc = 0;
   private last = performance.now();
   private konami: string[] = [];
@@ -70,6 +75,11 @@ class Game {
       this.input.consume();
       for (const ev of this.run.events) play(ev);
       this.run.events.length = 0;
+      if (this.run.edgePrompt !== this.edgeShown) {
+        this.edgeShown = this.run.edgePrompt;
+        this.root.className = this.edgeShown ? '' : 'hidden';
+        this.root.innerHTML = this.edgeShown ? edgePromptHtml() : '';
+      }
       if (this.run.phase === 'done') this.finishRun();
       this.renderer.draw(this.run, this.save);
     } else if (this.screen === 'results') {
@@ -86,7 +96,8 @@ class Game {
   // ───────────────────────── screens ─────────────────────────
 
   private startRun() {
-    this.run = new Run(this.save, computeStats(this.save));
+    this.run = new Run(this.save, computeStats(this.save), this.save.settings.autoEndless ? 'endless' : 'ask');
+    this.edgeShown = false;
     this.screen = 'run';
     this.acc = 0;
     this.root.innerHTML = '';
@@ -98,15 +109,50 @@ class Game {
     this.result = r;
     this.resultAchs = applyRun(this.save, r);
     writeSave(this.save);
+    this.pendingEntries = entriesFor(r, this.save.stats.runs);
+    this.resultBoard = { ranks: null, needName: false };
+    if (this.save.playerName) this.submitPending();
+    else this.resultBoard.needName = this.pendingEntries.length > 0;
+    this.edgeShown = false;
     this.screen = 'results';
     this.root.className = '';
-    this.root.innerHTML = resultsHtml(this.save, r, this.resultAchs);
+    this.renderResults();
     this.resultAchs.forEach((a, i) =>
       setTimeout(() => {
         achievementToast(a);
         play('ach');
       }, 300 + i * 400),
     );
+  }
+
+  private renderResults() {
+    if (this.result) this.root.innerHTML = resultsHtml(this.save, this.result, this.resultAchs, this.resultBoard);
+  }
+
+  private submitPending() {
+    if (!this.save.playerName || !this.pendingEntries.length) return;
+    this.resultBoard = { ranks: submit(this.save.playerName, this.pendingEntries), needName: false };
+    this.pendingEntries = [];
+  }
+
+  /** Name typed into a name field (hangar or results). */
+  private setName() {
+    const input = this.root.querySelector('input.name') as HTMLInputElement | null;
+    const name = cleanName(input?.value ?? '');
+    if (!name) {
+      toast('<div><b>Bitte gib einen Namen ein</b></div>', '#ff6b6b');
+      return;
+    }
+    this.save.playerName = name;
+    writeSave(this.save);
+    play('buy');
+    if (this.screen === 'results') {
+      this.submitPending();
+      this.renderResults();
+    } else {
+      toast(`<div><small>RANGLISTE</small><b>Name: ${name.replace(/[&<>"]/g, '')}</b></div>`, '#2ecc71');
+      this.renderHangar();
+    }
   }
 
   private showHangar() {
@@ -154,6 +200,15 @@ class Game {
         return;
       case 'hangar':
         this.showHangar();
+        return;
+      case 'endless':
+        if (this.screen === 'run') this.run.chooseEndless();
+        return;
+      case 'land':
+        if (this.screen === 'run') this.run.land();
+        return;
+      case 'setname':
+        this.setName();
         return;
       case 'tab':
         this.ui.tab = arg as Tab;
@@ -244,6 +299,7 @@ class Game {
   private onChange(e: Event) {
     const el = e.target as HTMLInputElement;
     if (el.dataset.act === 'shake') this.save.settings.shake = el.checked;
+    if (el.dataset.act === 'autoendless') this.save.settings.autoEndless = el.checked;
     if (el.dataset.act === 'sound') {
       this.save.settings.sound = el.checked;
       setSound(el.checked);
@@ -252,7 +308,11 @@ class Game {
   }
 
   private onKey(e: KeyboardEvent) {
-    if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+    const tgt = e.target as HTMLElement | null;
+    if (tgt?.tagName === 'INPUT') {
+      if (e.code === 'Enter' && (tgt as HTMLInputElement).dataset.act === 'name') this.setName();
+      return;
+    }
     if (this.screen === 'hangar') {
       this.konami.push(e.code);
       if (this.konami.length > KONAMI.length) this.konami.shift();

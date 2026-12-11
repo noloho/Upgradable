@@ -22,6 +22,15 @@ const CHARGE_DELAY = 1.1;
 
 export type Phase = 'countdown' | 'flight' | 'ending' | 'done';
 
+/** World-unit Y where the last layer (the edge of the map) begins. Past it lies the endless mode. */
+export const EDGE_Y = LAYER_START[LAYERS.length - 1];
+/** Endless mode gets harder every sector (world units past the edge). */
+export const SECTOR = 1500;
+/** Displayed meters per world unit past the edge (endless distance). */
+export const ENDLESS_M_PER_UNIT = 100;
+/** What happens when a flight reaches the edge: ask the player, go endless right away, or land. */
+export type EdgeChoice = 'ask' | 'endless' | 'land';
+
 export interface Banner {
   title: string;
   sub: string;
@@ -46,6 +55,13 @@ export class Run {
   perfect = false;
   perfectT = 0;
   paused = false;
+  /** Reached the edge and waiting for the player: endless or land? The world is frozen meanwhile. */
+  edgePrompt = false;
+  edgePromptT = 0;
+  edgeDecided = false;
+  /** Flying on past the edge in endless mode. */
+  endless = false;
+  sector = 0;
 
   ship = {
     x: 0, y: 0, vx: 0, vy: 0, hp: 0, maxHp: 0, shield: 0, maxShield: 0, shieldDelay: 0,
@@ -119,7 +135,7 @@ export class Run {
   trailColors: string[];
   private seed = 1;
 
-  constructor(public save: SaveData, public stats: Stats) {
+  constructor(public save: SaveData, public stats: Stats, public edgeChoice: EdgeChoice = 'endless') {
     const sh = this.ship;
     sh.maxHp = sh.hp = stats.hp;
     sh.maxShield = sh.shield = stats.shield;
@@ -153,7 +169,16 @@ export class Run {
   /** Expected catapult height for a launch quality q (0..1), world units. */
   skipFor(q: number, perfect: boolean): number {
     const quality = clamp(1 - Math.abs(q - PERFECT_CENTER) / PERFECT_CENTER, 0, 1);
-    return this.save.stats.bestAlt * this.stats.launchSkip * (0.4 + 0.6 * quality) * (perfect ? 1.15 : 1);
+    const y = Math.min(this.save.stats.bestAlt, EDGE_Y) * this.stats.launchSkip * (0.4 + 0.6 * quality) * (perfect ? 1.15 : 1);
+    // the catapult never carries you past the edge: that choice is yours
+    return Math.min(y, EDGE_Y - 400);
+  }
+  /** World units flown past the edge (endless score). */
+  get endlessDepth(): number {
+    return Math.max(0, this.maxY - EDGE_Y);
+  }
+  get endlessMeters(): number {
+    return this.endless ? this.endlessDepth * ENDLESS_M_PER_UNIT : 0;
   }
   get comboMul(): number {
     return 1 + 0.05 * Math.min(Math.max(0, this.combo - 1), this.stats.comboMax);
@@ -163,6 +188,15 @@ export class Run {
 
   update(dt: number, input: Input, screenToWorldX: (px: number) => number) {
     if (this.paused || this.phase === 'done') return;
+    if (this.edgePrompt) {
+      this.edgePromptT += dt;
+      if (this.edgePromptT > 0.6) {
+        if (input.wasPressed('Space', 'KeyW', 'ArrowUp')) this.chooseEndless();
+        else if (input.wasPressed('Enter', 'KeyQ')) this.land();
+      }
+      this.updateFx(dt * 0.15);
+      return;
+    }
     this.time += dt;
     this.phaseT += dt;
     if (this.phase === 'countdown') this.updateCountdown(dt, input);
@@ -331,6 +365,24 @@ export class Run {
     if (thrust > 0 && alive) this.emitExhaust(sh.nitroOn || sh.reserveT > 0, sh.boosterT > 0);
 
     this.trackProgress(1);
+    if (!this.edgeDecided && sh.y >= EDGE_Y && alive && this.phase === 'flight') {
+      if (this.edgeChoice === 'endless') this.chooseEndless();
+      else if (this.edgeChoice === 'land') this.land();
+      else {
+        this.edgePrompt = true;
+        this.edgePromptT = 0;
+        this.events.push('layer');
+        return;
+      }
+    }
+    if (this.endless) {
+      const sec = Math.floor(this.endlessDepth / SECTOR);
+      if (sec > this.sector) {
+        this.sector = sec;
+        this.showBanner(`SEKTOR ${sec + 1}`, 'Es wird härter …', '#ff00ff');
+        this.events.push('layer');
+      }
+    }
 
     // ── shield, invulnerability, combo
     if (sh.maxShield > 0) {
@@ -426,6 +478,30 @@ export class Run {
     }
   }
 
+  /** Fly on past the edge: a full tank as reward, then it only gets harder. */
+  chooseEndless() {
+    const sh = this.ship;
+    this.edgePrompt = false;
+    this.edgeDecided = true;
+    this.endless = true;
+    sh.fuel = sh.maxFuel;
+    if (sh.vy < 60) sh.vy = 60;
+    sh.invuln = Math.max(sh.invuln, 1.5);
+    this.fallT = 0;
+    this.showBanner('ENDLOS-MODUS', 'Tank voll · wie weit kommst du?', '#ff00ff');
+    this.events.push('stage');
+  }
+
+  /** End the flight at the edge of the map. */
+  land() {
+    this.edgePrompt = false;
+    this.edgeDecided = true;
+    if (this.phase !== 'flight') return;
+    this.phase = 'ending';
+    this.endT = 2;
+    this.showBanner('RAND ERREICHT', 'Flug beendet', '#ffd54a');
+  }
+
   private enterLayer(i: number) {
     const L = LAYERS[i];
     const first = !this.save.layersReached[i];
@@ -470,7 +546,8 @@ export class Run {
     while (this.spawnY < top) {
       const li = layerIndexAt(this.spawnY);
       const L = LAYERS[li];
-      const step = (100 / L.spawnRate) * rand(0.4, 1.6);
+      const sec = this.endless && this.spawnY >= EDGE_Y ? Math.floor((this.spawnY - EDGE_Y) / SECTOR) : 0;
+      const step = ((100 / L.spawnRate) * rand(0.4, 1.6)) / (1 + 0.12 * sec);
       this.spawnY += step;
       const y = this.spawnY;
       const luck = this.stats.luck;
@@ -517,7 +594,8 @@ export class Run {
   private spawnEnemy(type: string, li: number, y: number) {
     const d = ENEMIES[type];
     if (!d) return;
-    const hpMul = Math.pow(1.55, li);
+    const sec = this.endless && y >= EDGE_Y ? Math.floor((y - EDGE_Y) / SECTOR) : 0;
+    const hpMul = Math.pow(1.55, li) * Math.pow(1.22, sec);
     let x = rand(-HALF_W + d.r, HALF_W - d.r);
     let vx = rand(d.speed[0], d.speed[1]);
     if (d.behaviour === 'drift' || d.behaviour === 'orbit' || d.behaviour === 'ghost') {
@@ -527,7 +605,7 @@ export class Run {
     } else if (chance(0.5)) vx = -vx;
     this.enemies.push({
       type, x, y, vx, vy: rand(d.vy[0], d.vy[1]), r: d.r,
-      hp: d.hp * hpMul, maxHp: d.hp * hpMul, dmg: d.dmg * Math.pow(1.3, li), reward: d.reward * Math.pow(1.4, li),
+      hp: d.hp * hpMul, maxHp: d.hp * hpMul, dmg: d.dmg * Math.pow(1.3, li) * Math.pow(1.12, sec), reward: d.reward * Math.pow(1.4, li) * Math.pow(1.15, sec),
       rot: rand(0, Math.PI * 2), spin: rand(-2, 2), hitFlash: 0, fireT: rand(0.5, 2), big: !!d.big,
       seed: this.seed++, dead: false,
     });
@@ -1088,6 +1166,9 @@ export class Run {
     if (newRecord) bonusCredits += this.credits * 0.1;
     return {
       maxAlt: this.maxY,
+      endless: this.endless,
+      endlessMeters: this.endlessMeters,
+      sector: this.endless ? this.sector + 1 : 0,
       maxMeters: unitsToMeters(this.maxY),
       endMeters: this.meters,
       maxLayer: this.maxLayer,

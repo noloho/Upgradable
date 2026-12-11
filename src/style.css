@@ -304,3 +304,20 @@ button.skin:hover { background: #34303f; }
   .tab span { display: none; }
   .logo { font-size: 18px; }
 }
+
+/* ───────── leaderboard & endless ───────── */
+.nameform { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.nameform label { font-family: var(--head); font-size: 11px; color: var(--y); }
+.nameform div { display: flex; gap: 8px; }
+.nameform input.name { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--t1); background: var(--k0); border: var(--px) solid var(--k3); padding: 6px 10px; outline: none; }
+.nameform input.name:focus { border-color: var(--y); }
+.bcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+.board { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.board li { display: flex; align-items: center; gap: 10px; background: var(--k2); padding: 5px 10px; font-size: 15px; }
+.board li em { font-style: normal; font-family: var(--head); font-size: 11px; width: 22px; color: var(--t3); }
+.board li:nth-child(1) em { color: var(--y); }
+.board li span { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.board li small { color: var(--t3); font-size: 12px; }
+.board li.me { box-shadow: inset var(--px) 0 0 var(--y); }
+.news.endless, .news.rank { background: #2a1830; border-color: #a020f0; }
+.edgecard p { font-size: 15px; margin: 10px 0 0; }

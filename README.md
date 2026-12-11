@@ -34,6 +34,10 @@ npm run sim        # Balance-Simulation: node tools/sim.mjs <Flüge> <Skill 0..1
 - **10 Artefakte** (seltene Sammelobjekte pro Schicht) mit kleinen Dauerboni. Alle zusammen schalten etwas frei …
 - **Gacha:** Kosmo-Kapseln für Sternenstaub ✦ → Module (max. +10% pro Wert, gedeckelt) und Lackierungen/Abgasstrahlen.
   Pity-System (Episch ≤ 20, Legendär ≤ 80). Die **Schrottpresse** wandelt Credits in ✦ zu steigendem Preis (Grind-Ventil).
+- **Endlos-Modus:** Am Rand der Karte fragt das Spiel: landen oder endlos weiter? Endlos gibt einen vollen Tank,
+  danach wird jeder Sektor (1.500 u) härter (mehr Gegner, mehr HP und Schaden, mehr Beute).
+- **Rangliste:** Tab „Rangliste“ mit Namenseingabe. Zwei Listen: Höchster Flug (bis zum Rand, Gleichstand → weniger Starts)
+  und Endlos (Strecke hinter dem Rand). Aktuell lokal im Browser gespeichert (`src/leaderboard.ts`).
 - **Geheimnisse:** u. a. ein Code im Hangar, der Mond, ein Geisterschiff, 1337 m …
 
 ## Code

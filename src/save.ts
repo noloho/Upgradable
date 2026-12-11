@@ -53,7 +53,9 @@ export interface SaveData {
   flags: Record<string, boolean>;
   /** Layers ever reached, for first-reach bonuses. */
   layersReached: Record<number, boolean>;
-  settings: { sound: boolean; shake: boolean };
+  settings: { sound: boolean; shake: boolean; /** At the edge, fly on in endless mode without asking. */ autoEndless: boolean };
+  /** Name shown on the leaderboard ('' = not chosen yet). */
+  playerName: string;
   /** Speedrun splits: start number on which each layer was first reached. */
   layerRuns: Record<number, number>;
   /** How the reserve tank is split (chosen in the workshop). */
@@ -88,7 +90,8 @@ export function newSave(): SaveData {
     stats: newStats(),
     flags: {},
     layersReached: { 0: true },
-    settings: { sound: true, shake: true },
+    settings: { sound: true, shake: true, autoEndless: false },
+    playerName: '',
     reserveMode: 'twin',
     layerRuns: {},
   };

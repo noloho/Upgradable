@@ -1,5 +1,11 @@
 export interface RunResult {
   maxAlt: number; // world units
+  /** Flew on past the edge in endless mode. */
+  endless: boolean;
+  /** Endless distance past the edge in displayed meters (leaderboard score). */
+  endlessMeters: number;
+  /** Endless sector reached (1-based, 0 if not endless). */
+  sector: number;
   maxMeters: number;
   endMeters: number;
   maxLayer: number;

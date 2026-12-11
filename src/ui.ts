@@ -17,9 +17,10 @@ import { RESERVE_MODES, reserveText } from './data/reserve';
 import { computeStats, moduleBonuses, moduleSlots } from './stats';
 import { CRUSH_DUST, crushCost, type PullResult } from './progress';
 import { fmt, fmtAlt } from './util';
+import { BOARD_SIZE, NAME_MAX, loadBoards, type BoardEntry, type BoardId } from './leaderboard';
 import { STAT_ICON, artifactSprite, icon, img, medalSprite, moonSprite, shipGear, shipSprite } from './gfx/sprites';
 
-export type Tab = 'shop' | 'gacha' | 'garage' | 'trophies' | 'stats';
+export type Tab = 'shop' | 'gacha' | 'garage' | 'trophies' | 'board' | 'stats';
 
 export interface UIState {
   tab: Tab;
@@ -52,6 +53,7 @@ export function hangarHtml(save: SaveData, ui: UIState): string {
     ['gacha', 'capsule', 'Kapseln'],
     ['garage', 'brush', 'Garage'],
     ['trophies', 'trophy', 'Trophäen'],
+    ['board', 'star', 'Rangliste'],
     ['stats', 'bars', 'Statistik'],
   ];
   const achCount = Object.keys(save.achievements).length;
@@ -72,6 +74,7 @@ export function hangarHtml(save: SaveData, ui: UIState): string {
       ${ui.tab === 'gacha' ? gachaHtml(save, ui) : ''}
       ${ui.tab === 'garage' ? garageHtml(save) : ''}
       ${ui.tab === 'trophies' ? trophiesHtml(save, ui) : ''}
+      ${ui.tab === 'board' ? boardHtml(save) : ''}
       ${ui.tab === 'stats' ? statsHtml(save) : ''}
     </main>
   </div>`;
@@ -407,6 +410,7 @@ function statsHtml(save: SaveData): string {
     <div class="settings">
       <label class="check"><input type="checkbox" data-act="shake" ${save.settings.shake ? 'checked' : ''}><i></i>Bildschirmwackeln</label>
       <label class="check"><input type="checkbox" data-act="sound" ${save.settings.sound ? 'checked' : ''}><i></i>Sound</label>
+      ${edgeReached(save) ? `<label class="check"><input type="checkbox" data-act="autoendless" ${save.settings.autoEndless ? 'checked' : ''}><i></i>Am Rand immer endlos</label>` : ''}
     </div>
     <h3>SPIELSTAND</h3>
     <div class="settings">
@@ -417,9 +421,68 @@ function statsHtml(save: SaveData): string {
   </div>`;
 }
 
+// ───────────────────────── leaderboard ─────────────────────────
+
+const edgeReached = (save: SaveData) => !!save.layersReached[LAYERS.length - 1];
+
+function nameForm(save: SaveData, label: string): string {
+  return `<div class="nameform"><label>${label}</label><div><input type="text" class="name" data-act="name" maxlength="${NAME_MAX}" placeholder="Dein Name" value="${esc(save.playerName)}" autocomplete="nickname" spellcheck="false"><button class="btn hot" data-act="setname">OK</button></div></div>`;
+}
+
+function boardList(id: BoardId, list: BoardEntry[], me: string): string {
+  if (!list.length) return `<div class="muted">${id === 'endless' ? 'Noch kein Endlos-Flug.' : 'Noch keine Einträge.'}</div>`;
+  const lc = me.toLowerCase();
+  return `<ol class="board">${list
+    .map((e, i) => {
+      const sub = id === 'endless' ? `Sektor ${e.sector ?? 1} · Start #${e.run}` : `Start #${e.run}`;
+      return `<li class="${e.name.toLowerCase() === lc ? 'me' : ''}"><em>${i + 1}</em><span>${esc(e.name)}<small>${sub}</small></span><b>${esc(fmtAlt(e.score))}</b></li>`;
+    })
+    .join('')}</ol>`;
+}
+
+function boardHtml(save: SaveData): string {
+  const b = loadBoards();
+  const edge = edgeReached(save);
+  return `
+  <div class="boards">
+    ${nameForm(save, save.playerName ? 'DEIN NAME' : 'WIE HEISST DU? Dein Name erscheint in der Rangliste.')}
+    <div class="bcols">
+      <div><h3>HÖCHSTER FLUG <span class="muted">· Top ${BOARD_SIZE}, bei Gleichstand zählen weniger Starts</span></h3>${boardList('height', b.height, save.playerName)}</div>
+      <div><h3>ENDLOS <span class="muted">· Strecke hinter dem Rand</span></h3>
+        ${edge ? boardList('endless', b.endless, save.playerName) : '<div class="muted">Erreiche den <b>Rand der Karte</b>, um den Endlos-Modus freizuschalten.</div>'}
+        ${edge ? `<div class="settings" style="margin-top:10px"><label class="check"><input type="checkbox" data-act="autoendless" ${save.settings.autoEndless ? 'checked' : ''}><i></i>Am Rand immer endlos weiterfliegen (ohne Nachfrage)</label></div>` : ''}
+      </div>
+    </div>
+    <div class="muted small" style="margin-top:12px">Die Rangliste wird in diesem Browser gespeichert. Jeder Name steht nur mit seinem besten Flug drin.</div>
+  </div>`;
+}
+
+/** Shown mid-flight when the ship reaches the edge of the map. */
+export function edgePromptHtml(): string {
+  return `
+  <div class="results">
+    <div class="rcard box edgecard">
+      <div class="rhead">${icon('flag', 3)}<h2>RAND DER KARTE</h2></div>
+      <p>Du hast das Ende der Welt erreicht. Hier hören die Schichten auf, aber nicht der Himmel.</p>
+      <p class="muted">Im <b>Endlos-Modus</b> bekommst du einen vollen Tank und fliegst weiter, solange du kannst. Jeder Sektor ist härter als der letzte. Deine Strecke kommt in die Endlos-Rangliste.</p>
+      <div class="rbtns">
+        <button class="btn" data-act="land">${icon('flag', 2)}<span>LANDEN</span><small>ENTER</small></button>
+        <button class="btn launch" data-act="endless">ENDLOS WEITER<small>LEERTASTE</small></button>
+      </div>
+    </div>
+  </div>`;
+}
+
+export interface ResultBoard {
+  /** Rank per board, once submitted. */
+  ranks: Partial<Record<BoardId, number>> | null;
+  /** Waiting for a name before the flight can go on the board. */
+  needName: boolean;
+}
+
 // ───────────────────────── results ─────────────────────────
 
-export function resultsHtml(save: SaveData, r: RunResult, achs: AchievementDef[]): string {
+export function resultsHtml(save: SaveData, r: RunResult, achs: AchievementDef[], board?: ResultBoard): string {
   const line = (k: string, v: number) => (v > 0 ? `<div class="rline"><span>${k}</span><b>+${fmt(v)}</b></div>` : '');
   const layers = r.newLayers
     .map((i) => `<div class="news">${icon('flag', 2)}<span>Neue Schicht: <b>${esc(LAYERS[i].name)}</b>${save.layerRuns[i] ? ` <small>in Start #${save.layerRuns[i]}</small>` : ''}</span>${cr(LAYERS[i].firstReach.credits)}${LAYERS[i].firstReach.stardust ? sd(LAYERS[i].firstReach.stardust) : ''}</div>`)
@@ -450,6 +513,10 @@ export function resultsHtml(save: SaveData, r: RunResult, achs: AchievementDef[]
         ${line('Boni', r.creditsBonus)}
         <div class="rline total"><span>GESAMT</span><b>${cr(r.credits)}${r.stardust ? sd(r.stardust) : ''}</b></div>
       </div>
+      ${r.endless ? `<div class="news endless">${icon('star', 2)}<span>Endlos-Strecke: <b>${esc(fmtAlt(r.endlessMeters))}</b> <small>Sektor ${r.sector}</small></span></div>` : ''}
+      ${board?.ranks?.height ? `<div class="news rank">${icon('star', 2)}<span>Rangliste Höchster Flug: <b>Platz ${board.ranks.height}</b></span></div>` : ''}
+      ${board?.ranks?.endless ? `<div class="news rank">${icon('star', 2)}<span>Rangliste Endlos: <b>Platz ${board.ranks.endless}</b></span></div>` : ''}
+      ${board?.needName ? nameForm(save, 'NAME FÜR DIE RANGLISTE') : ''}
       ${layers}${arts}
       ${ach ? `<h3>ERFOLGE</h3><div class="rachs">${ach}</div>` : ''}
       <div class="rbtns">

@@ -717,6 +717,9 @@ export class Renderer {
     this.blit(iconSprite('crosshair'), 94, 39);
     drawText(ctx, `${run.kills}`, 101, 36, '#ff6a4d');
     drawText(ctx, `START #${save.stats.runs + 1}`, 6, 51, '#c2bfd0', { outline: '#14121c' });
+    if (run.endless) {
+      drawText(ctx, `ENDLOS ${fmtAlt(run.endlessMeters).toUpperCase()} · SEKTOR ${run.sector + 1}`, 6, 61, '#ff6bff', { outline: '#14121c' });
+    }
 
     // bars, bottom center
     const bw = Math.min(150, W - 16);
