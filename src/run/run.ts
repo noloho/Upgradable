@@ -15,7 +15,16 @@ export const HALF_W = FIELD_W / 2;
 export const VIEW_H = 1020;
 /** Ship sits this fraction from the top of the view. */
 export const SHIP_SCREEN = 0.7;
-const DRAG_K = 0.022;
+export const DRAG_K = 0.022;
+/** Displayed km/h per world unit per second (display only). */
+export const KMH_PER_UNIT = 25;
+
+/** Top speed (u/s) the main engine can hold in the first layer: thrust vs gravity vs drag. */
+export function terminalSpeed(s: Stats): number {
+  const g = LAYERS[0].gravity;
+  const rho = LAYERS[0].density;
+  return Math.sqrt(Math.max(0, s.thrust - g) / (DRAG_K * rho * s.drag));
+}
 const SHIP_R = 15;
 export const PERFECT_CENTER = 0.8;
 const CHARGE_DELAY = 1.1;
@@ -93,6 +102,8 @@ export class Run {
 
   // tracking
   maxY = 0;
+  /** Fastest climb this flight (u/s). */
+  topSpeed = 0;
   maxLayer = 0;
   newLayers: number[] = [];
   creditsAlt = 0;
@@ -368,6 +379,7 @@ export class Run {
     if (thrust > 0 && alive) this.emitExhaust(sh.nitroOn || sh.reserveT > 0, sh.boosterT > 0);
 
     this.trackProgress(1);
+    if (sh.vy > this.topSpeed) this.topSpeed = sh.vy;
     if (!this.edgeDecided && sh.y >= EDGE_Y && alive && this.phase === 'flight') {
       if (this.edgeChoice === 'endless') this.chooseEndless();
       else if (this.edgeChoice === 'land') this.land();
@@ -1169,6 +1181,7 @@ export class Run {
     if (newRecord) bonusCredits += this.credits * 0.1;
     return {
       maxAlt: this.maxY,
+      topSpeedKmh: Math.round(this.topSpeed * KMH_PER_UNIT),
       endless: this.endless,
       endlessMeters: this.endlessMeters,
       sector: this.endless ? this.sector + 1 : 0,

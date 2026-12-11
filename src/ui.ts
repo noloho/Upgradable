@@ -17,6 +17,7 @@ import { RESERVE_MODES, reserveText } from './data/reserve';
 import { computeStats, moduleBonuses, moduleSlots } from './stats';
 import { CRUSH_DUST, crushCost, type PullResult } from './progress';
 import { fmt, fmtAlt } from './util';
+import { KMH_PER_UNIT, terminalSpeed } from './run/run';
 import { BOARD_SIZE, NAME_MAX, loadBoards, onlineEnabled, type BoardEntry, type BoardId, type Boards } from './leaderboard';
 import { STAT_ICON, artifactSprite, icon, img, medalSprite, moonSprite, shipGear, shipSprite } from './gfx/sprites';
 
@@ -134,11 +135,23 @@ function detailHtml(save: SaveData, u: UpgradeDef): string {
       <div><small>JETZT</small><b>${esc(u.show(lvl, save))}</b></div>
       ${maxed || !unlocked ? '' : `<div class="nxt"><small>NÄCHSTE STUFE</small><b>${esc(u.show(lvl + 1, save))}</b></div>`}
     </div>
+    ${speedInfo(save, u, lvl, maxed || !unlocked)}
     ${pips(lvl, u.max)}
     ${action}
     ${u.id === 'reserve' && unlocked ? reservePicker(save, lvl) : ''}
     ${u.id === 'launchpad' ? catapultInfo(save) : ''}
   </div>`;
+}
+
+/** Top speed of the main engine now and after the next level, for upgrades that change it. */
+function speedInfo(save: SaveData, u: UpgradeDef, lvl: number, final: boolean): string {
+  const kmh = (s: SaveData) => terminalSpeed(computeStats(s)) * KMH_PER_UNIT;
+  const now = kmh(save);
+  if (final) return u.id === 'engine' ? `<div class="speedinfo"><small>ENDTEMPO</small><b>${fmt(now)} km/h</b></div>` : '';
+  const next = kmh({ ...save, upgrades: { ...save.upgrades, [u.id]: lvl + 1 } });
+  if (Math.abs(next - now) < 1 && u.id !== 'engine') return '';
+  const pct = now > 0 ? Math.round(((next - now) / now) * 100) : 0;
+  return `<div class="speedinfo"><small>ENDTEMPO</small><b>${fmt(now)} → ${fmt(next)} km/h</b><em>+${pct}%</em></div>`;
 }
 
 /** Mode picker for the reserve tank: same tank, split three ways. */
@@ -513,6 +526,7 @@ export function resultsHtml(save: SaveData, r: RunResult, achs: AchievementDef[]
   const ach = achs.map((a) => `<div class="rach" style="--tc:${TIER_COLORS[a.tier]}">${medal(a, true, 2)}<div><b>${esc(a.name)}</b><small>${esc(a.desc)}</small></div></div>`).join('');
   const extra = [
     `${r.kills} Abschüsse`,
+    r.topSpeedKmh > 0 ? `Spitze ${fmt(r.topSpeedKmh)} km/h` : '',
     r.bestCombo >= 3 ? `Combo ${r.bestCombo}` : '',
     `${r.duration.toFixed(0)} s`,
     r.perfectLaunch ? 'Perfekter Start' : '',

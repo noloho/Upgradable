@@ -4,7 +4,7 @@
 import { LAYERS, layerIndexAt, layerProgress, unitsToMeters } from '../data/layers';
 import { SKIN_BY_ID, type SkinDef } from '../data/modules';
 import type { SaveData } from '../save';
-import { HALF_W, PERFECT_CENTER, SHIP_SCREEN, ladderPos, type Run } from './run';
+import { HALF_W, KMH_PER_UNIT, PERFECT_CENTER, SHIP_SCREEN, ladderPos, type Run } from './run';
 import type { Enemy, Pickup } from './types';
 import { clamp, fmt, fmtAlt, hexToRgb, mixColor } from '../util';
 import { hash, ring, disc, shadeHex, type Sprite } from '../gfx/pixel';
@@ -41,6 +41,10 @@ export class Renderer {
   private camTop = 0;
   private shakeX = 0;
   private shakeY = 0;
+  /** Smoothed 0..1 speed feel (drives look-ahead and speed lines). */
+  private rush = 0;
+  private rushOff = 0;
+  private rushT = 0;
   private sky: HTMLCanvasElement = document.createElement('canvas');
   private skyKey = '';
 
@@ -77,8 +81,12 @@ export class Renderer {
   // ───────────────────────── frame ─────────────────────────
 
   draw(run: Run, save: SaveData) {
-    this.camTop = run.ship.y + this.H * U * SHIP_SCREEN;
-    const shake = save.settings.shake ? run.shake / U : 0;
+    // the faster you climb, the lower the ship sits: more look-ahead, feels like being pushed
+    const target = run.phase === 'flight' && !run.skipping ? clamp((run.ship.vy - 50) / 130, 0, 1) : 0;
+    this.rush += (target - this.rush) * Math.min(1, 0.05 * (run.paused || run.edgePrompt ? 0 : 1));
+    this.camTop = run.ship.y + this.H * U * (SHIP_SCREEN + 0.08 * this.rush);
+    const buzz = save.settings.shake && run.ship.nitroOn ? 0.6 : 0;
+    const shake = save.settings.shake ? Math.max(run.shake, buzz) / U : 0;
     this.shakeX = Math.round((Math.random() - 0.5) * shake);
     this.shakeY = Math.round((Math.random() - 0.5) * shake);
     const skin = SKIN_BY_ID[save.skin] ?? SKIN_BY_ID['default'];
@@ -87,6 +95,7 @@ export class Renderer {
     this.drawDecor(run);
     this.drawGround(run);
     if (run.skipping) this.drawSpeedLines(run);
+    else if (this.rush > 0.05) this.drawRushLines(run);
 
     for (const p of run.pickups) this.drawPickup(p, run.time);
     for (const e of run.enemies) if (!e.dead) this.drawEnemy(e, run.time);
@@ -112,6 +121,24 @@ export class Renderer {
       const len = 12 + Math.floor(hash(i * 3.1) * 30 * (0.4 + speed));
       const y = Math.floor((((hash(i * 1.7) * this.H + run.time * (400 + 900 * speed)) % (this.H + len)) - len));
       ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.55)' : 'rgba(191,230,255,0.3)';
+      ctx.fillRect(x, y, 1, len);
+    }
+  }
+
+  /** Normal flight: streaks that move with the real climb speed, more of them the faster you go. */
+  private drawRushLines(run: Run) {
+    const ctx = this.ctx;
+    const n = Math.round(4 + 22 * this.rush);
+    const dt = clamp(run.time - this.rushT, 0, 0.1);
+    this.rushT = run.time;
+    this.rushOff += (Math.max(0, run.ship.vy) / U) * dt;
+    const alpha = 0.12 + 0.3 * this.rush;
+    for (let i = 0; i < n; i++) {
+      const x = Math.floor(hash(i * 7.3 + 1) * this.W);
+      const len = Math.round(4 + hash(i * 3.1 + 2) * 14 * (0.3 + this.rush));
+      const off = this.rushOff * (0.8 + hash(i * 2.3) * 0.6);
+      const y = Math.floor((((hash(i * 1.7 + 3) * this.H + off) % (this.H + len)) + this.H + len) % (this.H + len)) - len;
+      ctx.fillStyle = i % 3 === 0 ? `rgba(255,255,255,${alpha})` : `rgba(191,230,255,${alpha * 0.6})`;
       ctx.fillRect(x, y, 1, len);
     }
   }
@@ -717,6 +744,11 @@ export class Renderer {
     this.blit(iconSprite('crosshair'), 94, 39);
     drawText(ctx, `${run.kills}`, 101, 36, '#ff6a4d');
     drawText(ctx, `START #${save.stats.runs + 1}`, 6, 51, '#c2bfd0', { outline: '#14121c' });
+    if (run.phase !== 'countdown') {
+      const kmh = Math.max(0, Math.round(run.ship.vy * KMH_PER_UNIT));
+      const col = run.ship.nitroOn || run.ship.reserveT > 0 ? '#8fd8ff' : this.rush > 0.6 ? '#ffd54a' : '#ffffff';
+      drawText(ctx, `${fmt(kmh)} KM/H`, 124, 7, col, { outline: '#14121c' });
+    }
     if (run.endless) {
       drawText(ctx, `ENDLOS ${fmtAlt(run.endlessMeters).toUpperCase()} · SEKTOR ${run.sector + 1}`, 6, 61, '#ff6bff', { outline: '#14121c' });
     }

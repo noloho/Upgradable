@@ -1,5 +1,7 @@
 export interface RunResult {
   maxAlt: number; // world units
+  /** Fastest climb of the flight (displayed km/h, catapult excluded). */
+  topSpeedKmh: number;
   /** Flew on past the edge in endless mode. */
   endless: boolean;
   /** Endless distance past the edge in displayed meters (leaderboard score). */

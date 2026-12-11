@@ -321,3 +321,6 @@ button.skin:hover { background: #34303f; }
 .board li.me { box-shadow: inset var(--px) 0 0 var(--y); }
 .news.endless, .news.rank { background: #2a1830; border-color: #a020f0; }
 .edgecard p { font-size: 15px; margin: 10px 0 0; }
+.speedinfo { display: flex; align-items: baseline; gap: 10px; margin: 6px 0; font-size: 15px; }
+.speedinfo small { font-family: var(--head); font-size: 9px; color: var(--t3); }
+.speedinfo em { font-style: normal; color: var(--g); }
