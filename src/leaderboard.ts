@@ -5,6 +5,7 @@
 import type { RunResult } from './run/types';
 import { EDGE_Y } from './run/run';
 import { unitsToMeters } from './data/layers';
+import { SUPABASE_KEY, SUPABASE_URL } from './config';
 
 export type BoardId = 'height' | 'endless';
 
@@ -80,4 +81,39 @@ export function submit(name: string, entries: Array<[BoardId, Omit<BoardEntry, '
   }
   writeBoards(boards);
   return ranks;
+}
+
+// ───────────────────────── online (Supabase) ─────────────────────────
+
+
+export const onlineEnabled = !!(SUPABASE_URL && SUPABASE_KEY);
+
+function headers(): Record<string, string> {
+  const h: Record<string, string> = { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' };
+  // legacy anon keys are JWTs and also go in Authorization; new publishable keys only in apikey
+  if (SUPABASE_KEY.startsWith('eyJ')) h.Authorization = `Bearer ${SUPABASE_KEY}`;
+  return h;
+}
+
+const api = (path: string) => `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/${path}`;
+
+/** Best flight per name on one board, from the shared online leaderboard. */
+export async function fetchOnline(id: BoardId): Promise<BoardEntry[]> {
+  const q = `leaderboard?select=name,score,run,sector,created_at&board=eq.${id}&order=score.desc,run.asc&limit=${BOARD_SIZE}`;
+  const res = await fetch(api(q), { headers: headers() });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const rows = (await res.json()) as Array<{ name: string; score: number; run: number; sector: number | null; created_at: string }>;
+  return rows.map((r) => ({ name: r.name, score: r.score, run: r.run, sector: r.sector ?? undefined, date: Date.parse(r.created_at) }));
+}
+
+/** Send a flight to the online leaderboard. Errors are swallowed: the local board still has it. */
+export async function submitOnline(name: string, entries: Array<[BoardId, Omit<BoardEntry, 'name'>]>): Promise<boolean> {
+  if (!onlineEnabled || !entries.length) return false;
+  try {
+    const rows = entries.map(([board, e]) => ({ board, name, score: Math.round(e.score), run: e.run, sector: e.sector ?? null }));
+    const res = await fetch(api('scores'), { method: 'POST', headers: { ...headers(), Prefer: 'return=minimal' }, body: JSON.stringify(rows) });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }

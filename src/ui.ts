@@ -17,7 +17,7 @@ import { RESERVE_MODES, reserveText } from './data/reserve';
 import { computeStats, moduleBonuses, moduleSlots } from './stats';
 import { CRUSH_DUST, crushCost, type PullResult } from './progress';
 import { fmt, fmtAlt } from './util';
-import { BOARD_SIZE, NAME_MAX, loadBoards, type BoardEntry, type BoardId } from './leaderboard';
+import { BOARD_SIZE, NAME_MAX, loadBoards, onlineEnabled, type BoardEntry, type BoardId, type Boards } from './leaderboard';
 import { STAT_ICON, artifactSprite, icon, img, medalSprite, moonSprite, shipGear, shipSprite } from './gfx/sprites';
 
 export type Tab = 'shop' | 'gacha' | 'garage' | 'trophies' | 'board' | 'stats';
@@ -28,6 +28,9 @@ export interface UIState {
   sel: string;
   trophyCat: AchCategory | 'all';
   lastPull: PullResult[] | null;
+  /** Leaderboard tab: shared online list or this browser's list. */
+  boardScope: 'online' | 'local';
+  online: { state: 'idle' | 'loading' | 'ok' | 'error'; boards: Partial<Boards> };
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -74,7 +77,7 @@ export function hangarHtml(save: SaveData, ui: UIState): string {
       ${ui.tab === 'gacha' ? gachaHtml(save, ui) : ''}
       ${ui.tab === 'garage' ? garageHtml(save) : ''}
       ${ui.tab === 'trophies' ? trophiesHtml(save, ui) : ''}
-      ${ui.tab === 'board' ? boardHtml(save) : ''}
+      ${ui.tab === 'board' ? boardHtml(save, ui) : ''}
       ${ui.tab === 'stats' ? statsHtml(save) : ''}
     </main>
   </div>`;
@@ -440,20 +443,34 @@ function boardList(id: BoardId, list: BoardEntry[], me: string): string {
     .join('')}</ol>`;
 }
 
-function boardHtml(save: SaveData): string {
-  const b = loadBoards();
+function boardHtml(save: SaveData, ui: UIState): string {
+  const online = onlineEnabled && ui.boardScope === 'online';
+  const b: Partial<Boards> = online ? ui.online.boards : loadBoards();
   const edge = edgeReached(save);
+  const list = (id: BoardId) => {
+    if (online && ui.online.state === 'loading' && !b[id]) return '<div class="muted">Lade …</div>';
+    if (online && ui.online.state === 'error') return '<div class="muted">Online-Rangliste gerade nicht erreichbar.</div>';
+    return boardList(id, b[id] ?? [], save.playerName);
+  };
+  const scope = onlineEnabled
+    ? `<div class="settings" style="margin-bottom:6px">
+        <button class="btn ${online ? 'hot' : ''}" data-act="bscope" data-arg="online">WELTWEIT</button>
+        <button class="btn ${online ? '' : 'hot'}" data-act="bscope" data-arg="local">DIESER BROWSER</button>
+        ${online ? '<button class="btn" data-act="bscope" data-arg="online">AKTUALISIEREN</button>' : ''}
+      </div>`
+    : '';
   return `
   <div class="boards">
     ${nameForm(save, save.playerName ? 'DEIN NAME' : 'WIE HEISST DU? Dein Name erscheint in der Rangliste.')}
+    ${scope}
     <div class="bcols">
-      <div><h3>HÖCHSTER FLUG <span class="muted">· Top ${BOARD_SIZE}, bei Gleichstand zählen weniger Starts</span></h3>${boardList('height', b.height, save.playerName)}</div>
+      <div><h3>HÖCHSTER FLUG <span class="muted">· Top ${BOARD_SIZE}, bei Gleichstand zählen weniger Starts</span></h3>${list('height')}</div>
       <div><h3>ENDLOS <span class="muted">· Strecke hinter dem Rand</span></h3>
-        ${edge ? boardList('endless', b.endless, save.playerName) : '<div class="muted">Erreiche den <b>Rand der Karte</b>, um den Endlos-Modus freizuschalten.</div>'}
+        ${edge || online ? list('endless') : '<div class="muted">Erreiche den <b>Rand der Karte</b>, um den Endlos-Modus freizuschalten.</div>'}
         ${edge ? `<div class="settings" style="margin-top:10px"><label class="check"><input type="checkbox" data-act="autoendless" ${save.settings.autoEndless ? 'checked' : ''}><i></i>Am Rand immer endlos weiterfliegen (ohne Nachfrage)</label></div>` : ''}
       </div>
     </div>
-    <div class="muted small" style="margin-top:12px">Die Rangliste wird in diesem Browser gespeichert. Jeder Name steht nur mit seinem besten Flug drin.</div>
+    <div class="muted small" style="margin-top:12px">${online ? 'Weltweite Rangliste aller Spieler.' : 'Diese Liste wird in diesem Browser gespeichert.'} Jeder Name steht nur mit seinem besten Flug drin.</div>
   </div>`;
 }
 

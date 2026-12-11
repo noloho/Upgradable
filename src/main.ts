@@ -11,7 +11,7 @@ import type { AchievementDef } from './data/achievements';
 import { applyRun, buyUpgrade, checkAchievements, crush, migrateSave, pull, toggleEquip } from './progress';
 import { play, setSound } from './sfx';
 import { hangarHtml, resultsHtml, edgePromptHtml, achievementToast, pullToast, toast, type UIState, type Tab, type ResultBoard } from './ui';
-import { cleanName, entriesFor, submit, type BoardEntry, type BoardId } from './leaderboard';
+import { cleanName, entriesFor, fetchOnline, onlineEnabled, submit, submitOnline, type BoardEntry, type BoardId } from './leaderboard';
 import { icon } from './gfx/sprites';
 
 type Screen = 'hangar' | 'run' | 'results';
@@ -26,7 +26,7 @@ class Game {
   root = document.getElementById('ui') as HTMLDivElement;
   screen: Screen = 'hangar';
   run: Run;
-  ui: UIState = { tab: 'shop', sel: 'engine', trophyCat: 'all', lastPull: null };
+  ui: UIState = { tab: 'shop', sel: 'engine', trophyCat: 'all', lastPull: null, boardScope: 'online', online: { state: 'idle', boards: {} } };
   result: RunResult | null = null;
   resultAchs: AchievementDef[] = [];
   resultBoard: ResultBoard = { ranks: null, needName: false };
@@ -132,6 +132,9 @@ class Game {
   private submitPending() {
     if (!this.save.playerName || !this.pendingEntries.length) return;
     this.resultBoard = { ranks: submit(this.save.playerName, this.pendingEntries), needName: false };
+    void submitOnline(this.save.playerName, this.pendingEntries).then((ok) => {
+      if (ok) this.ui.online.state = 'idle'; // refetch next time the tab opens
+    });
     this.pendingEntries = [];
   }
 
@@ -153,6 +156,18 @@ class Game {
       toast(`<div><small>RANGLISTE</small><b>Name: ${name.replace(/[&<>"]/g, '')}</b></div>`, '#2ecc71');
       this.renderHangar();
     }
+  }
+
+  /** Fetch the shared online boards, then redraw the leaderboard tab. */
+  private loadOnline() {
+    if (!onlineEnabled || this.ui.online.state === 'loading') return;
+    this.ui.online.state = 'loading';
+    Promise.all([fetchOnline('height'), fetchOnline('endless')])
+      .then(([height, endless]) => (this.ui.online = { state: 'ok', boards: { height, endless } }))
+      .catch(() => (this.ui.online = { state: 'error', boards: {} }))
+      .finally(() => {
+        if (this.screen === 'hangar' && this.ui.tab === 'board') this.renderHangar();
+      });
   }
 
   private showHangar() {
@@ -212,6 +227,12 @@ class Game {
         return;
       case 'tab':
         this.ui.tab = arg as Tab;
+        if (arg === 'board' && this.ui.online.state !== 'ok') this.loadOnline();
+        this.renderHangar();
+        return;
+      case 'bscope':
+        this.ui.boardScope = arg === 'local' ? 'local' : 'online';
+        if (arg === 'online') this.loadOnline();
         this.renderHangar();
         return;
       case 'sel':
