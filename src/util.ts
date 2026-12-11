@@ -26,12 +26,16 @@ export function fmt(n: number): string {
   const neg = n < 0;
   n = Math.abs(n);
   if (n < 1000) return (neg ? '-' : '') + (n < 10 && n % 1 !== 0 ? n.toFixed(1) : Math.floor(n).toString());
+  // exact below 100K (e.g. 5.996 instead of a rounded "6.00K" that looks like enough for a 6.000 price)
+  if (n < 100_000) return (neg ? '-' : '') + Math.floor(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   let i = 0;
   while (n >= 1000 && i < SUFFIX.length - 1) {
     n /= 1000;
     i++;
   }
-  const s = n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2);
+  // always round down, so a shown amount is never more than you actually have
+  const d = n >= 100 ? 0 : n >= 10 ? 1 : 2;
+  const s = (Math.floor(n * 10 ** d) / 10 ** d).toFixed(d);
   return (neg ? '-' : '') + s + SUFFIX[i];
 }
 
