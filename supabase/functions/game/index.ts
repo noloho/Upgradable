@@ -2666,6 +2666,8 @@ var Run = class {
 	comboT = 0;
 	bestCombo = 0;
 	maxY = 0;
+	/** Fastest climb this flight (u/s). */
+	topSpeed = 0;
 	maxLayer = 0;
 	newLayers = [];
 	creditsAlt = 0;
@@ -2978,6 +2980,7 @@ var Run = class {
 		}
 		if (thrust > 0 && alive) this.emitExhaust(sh.nitroOn || sh.reserveT > 0, sh.boosterT > 0);
 		this.trackProgress(1);
+		if (sh.vy > this.topSpeed) this.topSpeed = sh.vy;
 		if (!this.edgeDecided && sh.y >= EDGE_Y && alive && this.phase === "flight") {
 			if (this.edgeChoice === "endless") this.chooseEndless();
 			else if (this.edgeChoice === "land") this.land();
@@ -3843,6 +3846,7 @@ var Run = class {
 		if (newRecord) bonusCredits += this.credits * .1;
 		return {
 			maxAlt: this.maxY,
+			topSpeedKmh: Math.round(this.topSpeed * 25),
 			endless: this.endless,
 			endlessMeters: this.endlessMeters,
 			sector: this.endless ? this.sector + 1 : 0,
