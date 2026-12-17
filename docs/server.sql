@@ -78,3 +78,9 @@ alter view public.leaderboard set (security_invoker = false);
 alter view public.player_boards set (security_invoker = false);
 revoke all on public.leaderboard, public.player_boards from anon, authenticated;
 grant select on public.leaderboard, public.player_boards to anon, authenticated;
+
+-- The game server works with the secret key (role service_role). Newer Supabase projects no longer grant
+-- table rights to it automatically, so grant them explicitly.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.players, public.scores to service_role;
+grant usage, select on all sequences in schema public to service_role;
