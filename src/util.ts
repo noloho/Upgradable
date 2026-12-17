@@ -2,16 +2,28 @@
 
 export const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-export const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
+/**
+ * Source of randomness for game rules. Normally Math.random; a flight swaps in its own seeded generator
+ * while it simulates, so the server can replay it exactly (see Run and dmath.ts).
+ */
+let rnd: () => number = Math.random;
+/** Use `fn` as the random source; returns the previous one (restore it afterwards). */
+export function useRandom(fn: () => number): () => number {
+  const prev = rnd;
+  rnd = fn;
+  return prev;
+}
+export const random = () => rnd();
+export const rand = (lo: number, hi: number) => lo + rnd() * (hi - lo);
 export const randInt = (lo: number, hi: number) => Math.floor(rand(lo, hi + 1));
-export const chance = (p: number) => Math.random() < p;
-export const pick = <T>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
+export const chance = (p: number) => rnd() < p;
+export const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rnd() * arr.length)];
 
 /** Weighted random pick. */
 export function weighted<T>(items: readonly T[], weight: (t: T) => number): T {
   let total = 0;
   for (const it of items) total += weight(it);
-  let r = Math.random() * total;
+  let r = rnd() * total;
   for (const it of items) {
     r -= weight(it);
     if (r <= 0) return it;

@@ -36,8 +36,11 @@ npm run sim        # Balance-Simulation: node tools/sim.mjs <Flüge> <Skill 0..1
   Pity-System (Episch ≤ 20, Legendär ≤ 80). Die **Schrottpresse** wandelt Credits in ✦ zu steigendem Preis (Grind-Ventil).
 - **Endlos-Modus:** Am Rand der Karte fragt das Spiel: landen oder endlos weiter? Endlos gibt einen vollen Tank,
   danach wird jeder Sektor (1.500 u) härter (mehr Gegner, mehr HP und Schaden, mehr Beute).
-- **Rangliste:** Tab „Rangliste“ mit Namenseingabe. Zwei Listen: Höchster Flug (bis zum Rand, Gleichstand → weniger Starts)
-  und Endlos (Strecke hinter dem Rand). Lokal im Browser, optional weltweit über Supabase (Einrichtung: `docs/leaderboard.md`).
+- **Rangliste:** Tab „Rangliste“ mit Namenseingabe. Höchster Flug (bis zum Rand, Gleichstand → weniger Starts),
+  Endlos (Strecke hinter dem Rand), Speedrun (wenigste Starts bis zum Rand) und Sammler (Spielfortschritt in %).
+- **Spielserver (gegen Cheats):** Spielstände liegen auf dem Server (Supabase Edge Function). Jeder Flug wird dort mit
+  demselben Seed und den aufgezeichneten Eingaben nachgespielt; nur das Ergebnis des Servers zählt.
+  Spielstand mitnehmen per Übertragungscode. Einrichtung: `docs/server.md`.
 - **Geheimnisse:** u. a. ein Code im Hangar, der Mond, ein Geisterschiff, 1337 m …
 
 ## Code
@@ -47,4 +50,7 @@ npm run sim        # Balance-Simulation: node tools/sim.mjs <Flüge> <Skill 0..1
 - `docs/sprites.md` – Spezifikation & Prompts, um die Code-Sprites später durch echte Pixelart zu ersetzen.
 - `src/progress.ts` – Regeln, die den Spielstand ändern (Belohnungen, Shop, Gacha, Erfolge).
 - `src/ui.ts` – Hangar & Ergebnis-Screen (DOM-Overlay), `src/sfx.ts` – prozedurale Sounds.
-- `tools/` – Headless-Balance-Simulation mit Bot.
+- `src/rules.ts` – alle Hangar-Aktionen (Kaufen, Kapseln, …) als eine Funktion, die Browser und Server gemeinsam nutzen.
+- `src/run/replay.ts` – Aufzeichnen und Nachspielen von Flügen; `src/dmath.ts` – reproduzierbare Mathematik und Zufall.
+- `server/` – Spielserver (Edge Function), gebaut nach `supabase/functions/game/index.ts` mit `npm run build:server`.
+- `tools/` – Headless-Balance-Simulation mit Bot, Server-Test (`npm run test:server`).

@@ -2,6 +2,7 @@
 // World units (u) are what the simulation uses; `kmTop` is what the player sees.
 // Every layer is a fixed number of world units tall, so later layers do not take
 // forever to cross, but each one is noticeably harder (more enemies, tougher, …).
+import * as dm from '../dmath';
 
 export interface Layer {
   id: string;
@@ -124,7 +125,7 @@ export function unitsToMeters(y: number): number {
   const mTop = LAYERS[i].mTop;
   if (i === 0) return mTop * t;
   // geometric interpolation feels right when layers span orders of magnitude
-  return mBottom * Math.pow(mTop / mBottom, t);
+  return mBottom * dm.pow(mTop / mBottom, t);
 }
 
 /** Smoothly interpolated physics at a height. */

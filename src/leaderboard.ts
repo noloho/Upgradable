@@ -1,6 +1,8 @@
-// Leaderboard: best flight per player name, kept in this browser (localStorage).
-// Two boards: "height" (highest altitude, capped at the edge, ties go to fewer starts)
-// and "endless" (distance flown past the edge in endless mode).
+// Leaderboards.
+// Flight boards: "height" (highest altitude, capped at the edge, ties go to fewer starts) and "endless"
+// (distance flown past the edge). Kept in this browser, and online where the game server writes them.
+// Player boards (online only, computed by the server from the save): "edge" (fewest starts to reach the
+// edge of the map) and "completion" (how much of the game is collected, in %).
 
 import type { RunResult } from './run/types';
 import { EDGE_Y } from './run/run';
@@ -8,6 +10,7 @@ import { unitsToMeters } from './data/layers';
 import { SUPABASE_KEY, SUPABASE_URL } from './config';
 
 export type BoardId = 'height' | 'endless';
+export type OnlineBoardId = BoardId | 'edge' | 'completion';
 
 export interface BoardEntry {
   name: string;
@@ -17,19 +20,18 @@ export interface BoardEntry {
   run: number;
   /** Endless sector reached (endless board only). */
   sector?: number;
+  /** Online: an entry from before the game server (not checked, belongs to no save). */
+  legacy?: boolean;
   date: number;
 }
 
 export type Boards = Record<BoardId, BoardEntry[]>;
+export type OnlineBoards = Record<OnlineBoardId, BoardEntry[]>;
 
 const KEY = 'upgradable.leaderboard.v1';
 export const BOARD_SIZE = 20;
-export const NAME_MAX = 16;
 export const EDGE_METERS = unitsToMeters(EDGE_Y);
-
-export function cleanName(raw: string): string {
-  return raw.replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
-}
+export { cleanName, NAME_MAX } from './rules';
 
 export function loadBoards(): Boards {
   try {
@@ -85,7 +87,6 @@ export function submit(name: string, entries: Array<[BoardId, Omit<BoardEntry, '
 
 // ───────────────────────── online (Supabase) ─────────────────────────
 
-
 export const onlineEnabled = !!(SUPABASE_URL && SUPABASE_KEY);
 
 function headers(): Record<string, string> {
@@ -97,23 +98,29 @@ function headers(): Record<string, string> {
 
 const api = (path: string) => `${SUPABASE_URL.replace(/\/+$/, '').replace(/\/rest\/v1$/, '')}/rest/v1/${path}`;
 
-/** Best flight per name on one board, from the shared online leaderboard. */
-export async function fetchOnline(id: BoardId): Promise<BoardEntry[]> {
-  const q = `leaderboard?select=name,score,run,sector,created_at&board=eq.${id}&order=score.desc,run.asc&limit=${BOARD_SIZE}`;
+async function get<T>(q: string): Promise<T> {
   const res = await fetch(api(q), { headers: headers() });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const rows = (await res.json()) as Array<{ name: string; score: number; run: number; sector: number | null; created_at: string }>;
-  return rows.map((r) => ({ name: r.name, score: r.score, run: r.run, sector: r.sector ?? undefined, date: Date.parse(r.created_at) }));
+  return (await res.json()) as T;
 }
 
-/** Send a flight to the online leaderboard. Errors are swallowed: the local board still has it. */
-export async function submitOnline(name: string, entries: Array<[BoardId, Omit<BoardEntry, 'name'>]>): Promise<boolean> {
-  if (!onlineEnabled || !entries.length) return false;
-  try {
-    const rows = entries.map(([board, e]) => ({ board, name, score: Math.round(e.score), run: e.run, sector: e.sector ?? null }));
-    const res = await fetch(api('scores'), { method: 'POST', headers: { ...headers(), Prefer: 'return=minimal' }, body: JSON.stringify(rows) });
-    return res.ok;
-  } catch {
-    return false;
+/** One online board, best first. Scores are written only by the game server. */
+export async function fetchOnline(id: OnlineBoardId): Promise<BoardEntry[]> {
+  if (id === 'height' || id === 'endless') {
+    const rows = await get<Array<{ name: string; score: number; run: number; sector: number | null; created_at: string; legacy: boolean }>>(
+      `leaderboard?select=name,score,run,sector,created_at,legacy&board=eq.${id}&order=score.desc,run.asc&limit=${BOARD_SIZE}`,
+    );
+    return rows.map((r) => ({ name: r.name, score: r.score, run: r.run, sector: r.sector ?? undefined, date: Date.parse(r.created_at), legacy: r.legacy }));
   }
+  const rows = await get<Array<{ name: string; edge_runs: number | null; completion: number; updated_at: string }>>(
+    id === 'edge'
+      ? `player_boards?select=name,edge_runs,completion,updated_at&edge_runs=not.is.null&order=edge_runs.asc,updated_at.asc&limit=${BOARD_SIZE}`
+      : `player_boards?select=name,edge_runs,completion,updated_at&completion=gt.0&order=completion.desc,updated_at.asc&limit=${BOARD_SIZE}`,
+  );
+  return rows.map((r) => ({
+    name: r.name,
+    score: id === 'edge' ? (r.edge_runs ?? 0) : r.completion,
+    run: r.edge_runs ?? 0,
+    date: Date.parse(r.updated_at),
+  }));
 }

@@ -14,6 +14,8 @@ export interface LifetimeStats {
   creditsEarned: number;
   creditsSpent: number;
   stardustEarned: number;
+  /** Stardust paid for capsules. */
+  stardustSpent: number;
   bestRunCredits: number;
   perfectLaunches: number;
   perfectStreak: number;
@@ -65,7 +67,7 @@ export interface SaveData {
 export function newStats(): LifetimeStats {
   return {
     runs: 0, maxLayer: 0, bestAlt: 0, bestMeters: 0, totalClimb: 0, totalKills: 0, kills: {},
-    creditsEarned: 0, creditsSpent: 0, stardustEarned: 0, bestRunCredits: 0,
+    creditsEarned: 0, creditsSpent: 0, stardustEarned: 0, stardustSpent: 0, bestRunCredits: 0,
     perfectLaunches: 0, perfectStreak: 0, bestPerfectStreak: 0, rings: 0, fuelPickups: 0, scrapPickups: 0,
     deaths: 0, pulls: 0, legendaries: 0, upgradesBought: 0, crusherUses: 0, nitroTime: 0, bestCombo: 0, shockKills: 0, bounces: 0, playTime: 0,
     bestKillsRun: 0, bossKills: 0,
@@ -97,20 +99,23 @@ export function newSave(): SaveData {
   };
 }
 
+/** Merge with defaults so new fields appear in old saves. */
+export function normalizeSave(data: Partial<SaveData>): SaveData {
+  const base = newSave();
+  return {
+    ...base,
+    ...data,
+    stats: { ...base.stats, ...(data.stats ?? {}) },
+    settings: { ...base.settings, ...(data.settings ?? {}) },
+    pity: { ...base.pity, ...(data.pity ?? {}) },
+  } as SaveData;
+}
+
 export function loadSave(): SaveData {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return newSave();
-    const data = JSON.parse(raw) as Partial<SaveData>;
-    // merge with defaults so new fields appear in old saves
-    const base = newSave();
-    return {
-      ...base,
-      ...data,
-      stats: { ...base.stats, ...(data.stats ?? {}) },
-      settings: { ...base.settings, ...(data.settings ?? {}) },
-      pity: { ...base.pity, ...(data.pity ?? {}) },
-    } as SaveData;
+    return normalizeSave(JSON.parse(raw) as Partial<SaveData>);
   } catch {
     return newSave();
   }

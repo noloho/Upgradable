@@ -3,6 +3,7 @@ import type { SaveData } from '../save';
 import { LAYERS } from './layers';
 import { ARTIFACTS } from './artifacts';
 import { reserveText } from './reserve';
+import * as dm from '../dmath';
 
 export type UpgradeCategory = 'drive' | 'hull' | 'weapons' | 'tech';
 
@@ -62,8 +63,8 @@ export const UPGRADES: UpgradeDef[] = [
   {
     id: 'injector', name: 'Einspritzung', icon: 'injector', category: 'drive', max: 10, baseCost: 300, growth: 1.7,
     desc: 'Verbrennt Treibstoff effizienter.',
-    apply: (s, l) => (s.burnRate *= Math.pow(0.94, l)),
-    show: (l) => `-${((1 - Math.pow(0.94, l)) * 100).toFixed(0)}% Verbrauch`,
+    apply: (s, l) => (s.burnRate *= dm.pow(0.94, l)),
+    show: (l) => `-${((1 - dm.pow(0.94, l)) * 100).toFixed(0)}% Verbrauch`,
     req: { layer: 1 },
   },
   {
@@ -133,8 +134,8 @@ export const UPGRADES: UpgradeDef[] = [
   {
     id: 'aero', name: 'Aerodynamik', icon: 'wing', category: 'hull', max: 12, baseCost: 90, growth: 1.6,
     desc: 'Weniger Luftwiderstand = höhere Endgeschwindigkeit.',
-    apply: (s, l) => (s.drag *= Math.pow(0.91, l)),
-    show: (l) => `-${((1 - Math.pow(0.91, l)) * 100).toFixed(0)}% Widerstand`,
+    apply: (s, l) => (s.drag *= dm.pow(0.91, l)),
+    show: (l) => `-${((1 - dm.pow(0.91, l)) * 100).toFixed(0)}% Widerstand`,
   },
   {
     id: 'plating', name: 'Reaktivplatten', icon: 'plates', category: 'hull', max: 10, baseCost: 400, growth: 1.65,
@@ -158,7 +159,7 @@ export const UPGRADES: UpgradeDef[] = [
     desc: 'Rammen macht Schaden und bremst dich weniger.',
     apply: (s, l) => {
       s.ramDamage += 6 * l;
-      s.ramSlow *= Math.pow(0.93, l);
+      s.ramSlow *= dm.pow(0.93, l);
     },
     show: (l) => `${3 + 6 * l} Rammschaden`,
   },
@@ -214,9 +215,9 @@ export const UPGRADES: UpgradeDef[] = [
     apply: (s, l) => {
       s.missileCount = 1 + Math.floor(l / 4);
       s.missileDamage = 25 * (1 + 0.3 * l);
-      s.missileCooldown = 2.6 * Math.pow(0.93, l);
+      s.missileCooldown = 2.6 * dm.pow(0.93, l);
     },
-    show: (l) => (l === 0 ? 'keine' : `${1 + Math.floor(l / 4)}× ${(25 * (1 + 0.3 * l)).toFixed(0)} / ${(2.6 * Math.pow(0.93, l)).toFixed(1)} s`),
+    show: (l) => (l === 0 ? 'keine' : `${1 + Math.floor(l / 4)}× ${(25 * (1 + 0.3 * l)).toFixed(0)} / ${(2.6 * dm.pow(0.93, l)).toFixed(1)} s`),
     req: { layer: 2 },
   },
   {
@@ -246,7 +247,7 @@ export const UPGRADES: UpgradeDef[] = [
       s.launchSkip = 0.06 * Math.max(0, l - 5);
       s.launchSpeed += 14 * l;
       s.perfectWindow += 0.004 * l;
-      s.needleSpeed *= Math.pow(0.97, l);
+      s.needleSpeed *= dm.pow(0.97, l);
     },
     show: (l, save) =>
       `Feld ${((0.03 + 0.004 * l) * 200).toFixed(0)}%` + (save?.achievements['catapult'] && l > 5 ? `, Katapult ${6 * (l - 5)}% vom Rekord` : ''),
@@ -301,7 +302,7 @@ export const UPGRADES: UpgradeDef[] = [
 export const UPGRADE_BY_ID: Record<string, UpgradeDef> = Object.fromEntries(UPGRADES.map((u) => [u.id, u]));
 
 export function upgradeCost(u: UpgradeDef, level: number): number {
-  return Math.ceil(u.baseCost * Math.pow(u.growth, level));
+  return Math.ceil(u.baseCost * dm.pow(u.growth, level));
 }
 
 export function reqMet(r: Requirement | undefined, s: SaveData): boolean {

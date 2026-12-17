@@ -9,7 +9,8 @@ import {
   type Rarity,
 } from './data/modules';
 import { moduleSlots } from './stats';
-import { weighted, pick } from './util';
+import { weighted, pick, random } from './util';
+import * as dm from './dmath';
 
 // ───────────────────────── run ─────────────────────────
 
@@ -108,7 +109,7 @@ export function buyUpgrade(save: SaveData, id: string): boolean {
 /** Schrottpresse: turns credits into stardust at a steadily worsening rate – the grind valve. */
 export const CRUSH_DUST = 5;
 export function crushCost(save: SaveData): number {
-  return Math.ceil(400 * Math.pow(1.22, save.stats.crusherUses));
+  return Math.ceil(400 * dm.pow(1.22, save.stats.crusherUses));
 }
 export function crush(save: SaveData): boolean {
   const c = crushCost(save);
@@ -153,7 +154,7 @@ function pullOne(save: SaveData): PullResult {
   if (rarity === 'legendary') save.stats.legendaries++;
 
   // 15% cosmetic, if one of that rarity exists
-  if (Math.random() < 0.15) {
+  if (random() < 0.15) {
     const skins = SKINS.filter((s) => !s.special && s.rarity === rarity);
     const trails = TRAILS.filter((t) => !t.special && t.rarity === rarity);
     const pool: Array<{ kind: 'skin' | 'trail'; id: string; name: string }> = [
@@ -167,6 +168,7 @@ function pullOne(save: SaveData): PullResult {
       owned[c.id] = true;
       const refund = isNew ? 0 : RARITY[rarity].dupDust;
       save.stardust += refund;
+      save.stats.stardustEarned += refund;
       return { kind: c.kind, id: c.id, name: c.name, rarity, isNew, refund };
     }
   }
@@ -176,6 +178,7 @@ function pullOne(save: SaveData): PullResult {
   if (lvl >= MODULE_MAX_LEVEL) {
     const refund = RARITY[rarity].dupDust;
     save.stardust += refund;
+    save.stats.stardustEarned += refund;
     return { kind: 'module', id: m.id, name: m.name, rarity, isNew: false, level: lvl, refund };
   }
   save.modules[m.id] = lvl + 1;
@@ -188,6 +191,7 @@ export function pull(save: SaveData, n: 1 | 10): PullResult[] | null {
   const cost = n === 10 ? PULL10_COST : PULL_COST;
   if (save.stardust < cost) return null;
   save.stardust -= cost;
+  save.stats.stardustSpent += cost;
   const out: PullResult[] = [];
   for (let i = 0; i < n; i++) out.push(pullOne(save));
   return out;

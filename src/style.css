@@ -311,6 +311,7 @@ button.skin:hover { background: #34303f; }
 .nameform div { display: flex; gap: 8px; }
 .nameform input.name { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--t1); background: var(--k0); border: var(--px) solid var(--k3); padding: 6px 10px; outline: none; }
 .nameform input.name:focus { border-color: var(--y); }
+.netstatus { margin: 0 0 6px; padding: 6px 12px; background: var(--k2); color: #ff6b6b; font-size: 14px; }
 .bcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
 .board { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .board li { display: flex; align-items: center; gap: 10px; background: var(--k2); padding: 5px 10px; font-size: 15px; }

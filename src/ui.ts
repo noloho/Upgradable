@@ -18,7 +18,8 @@ import { computeStats, moduleBonuses, moduleSlots } from './stats';
 import { CRUSH_DUST, crushCost, type PullResult } from './progress';
 import { fmt, fmtAlt } from './util';
 import { KMH_PER_UNIT, terminalSpeed } from './run/run';
-import { BOARD_SIZE, NAME_MAX, loadBoards, onlineEnabled, type BoardEntry, type BoardId, type Boards } from './leaderboard';
+import { BOARD_SIZE, NAME_MAX, loadBoards, onlineEnabled, type BoardEntry, type BoardId, type OnlineBoardId, type OnlineBoards } from './leaderboard';
+import { completion } from './rules';
 import { STAT_ICON, artifactSprite, icon, img, medalSprite, moonSprite, shipGear, shipSprite } from './gfx/sprites';
 
 export type Tab = 'shop' | 'gacha' | 'garage' | 'trophies' | 'board' | 'stats';
@@ -31,7 +32,11 @@ export interface UIState {
   lastPull: PullResult[] | null;
   /** Leaderboard tab: shared online list or this browser's list. */
   boardScope: 'online' | 'local';
-  online: { state: 'idle' | 'loading' | 'ok' | 'error'; boards: Partial<Boards> };
+  online: { state: 'idle' | 'loading' | 'ok' | 'error'; boards: Partial<OnlineBoards> };
+  /** Connection notice shown in the hangar ('' = none). */
+  status: string;
+  /** The save lives on the game server (transfer code instead of save export). */
+  serverMode: boolean;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -73,13 +78,14 @@ export function hangarHtml(save: SaveData, ui: UIState): string {
     <nav class="tabs">
       ${tabs.map(([id, ic, label]) => `<button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-arg="${id}">${icon(ic, 2)}<span>${label}</span>${id === 'trophies' ? `<em>${achCount}/${ACHIEVEMENTS.length}</em>` : ''}</button>`).join('')}
     </nav>
+    ${ui.status ? `<div class="netstatus">${esc(ui.status)}</div>` : ''}
     <main class="panel box">
       ${ui.tab === 'shop' ? shopHtml(save, ui) : ''}
       ${ui.tab === 'gacha' ? gachaHtml(save, ui) : ''}
       ${ui.tab === 'garage' ? garageHtml(save) : ''}
       ${ui.tab === 'trophies' ? trophiesHtml(save, ui) : ''}
       ${ui.tab === 'board' ? boardHtml(save, ui) : ''}
-      ${ui.tab === 'stats' ? statsHtml(save) : ''}
+      ${ui.tab === 'stats' ? statsHtml(save, ui) : ''}
     </main>
   </div>`;
 }
@@ -377,7 +383,7 @@ function trophiesHtml(save: SaveData, ui: UIState): string {
 
 // ───────────────────────── stats ─────────────────────────
 
-function statsHtml(save: SaveData): string {
+function statsHtml(save: SaveData, ui: UIState): string {
   const st = save.stats;
   const rows: Array<[string, string]> = [
     ['Flüge', fmt(st.runs)],
@@ -428,10 +434,12 @@ function statsHtml(save: SaveData): string {
       <label class="check"><input type="checkbox" data-act="sound" ${save.settings.sound ? 'checked' : ''}><i></i>Sound</label>
       ${edgeReached(save) ? `<label class="check"><input type="checkbox" data-act="autoendless" ${save.settings.autoEndless ? 'checked' : ''}><i></i>Am Rand immer endlos</label>` : ''}
     </div>
-    <h3>SPIELSTAND</h3>
+    <h3>SPIELSTAND <span class="muted">· ${completion(save).toFixed(1)}% gesammelt</span></h3>
+    ${ui.serverMode ? '<div class="muted small" style="margin-bottom:8px">Dein Spielstand liegt auf dem Server. Mit dem <b>Übertragungscode</b> spielst du auf einem anderen Gerät weiter. Halte ihn geheim: Wer ihn hat, spielt mit deinem Spielstand.</div>' : ''}
     <div class="settings">
-      <button class="btn" data-act="export">Exportieren</button>
-      <button class="btn" data-act="import">Importieren</button>
+      <button class="btn" data-act="export">${ui.serverMode ? 'Code anzeigen' : 'Exportieren'}</button>
+      <button class="btn" data-act="download">${ui.serverMode ? 'Code herunterladen' : 'Als Datei'}</button>
+      <button class="btn" data-act="import">${ui.serverMode ? 'Code eingeben' : 'Importieren'}</button>
       <button class="btn danger" data-act="wipe">Alles zurücksetzen</button>
     </div>
   </div>`;
@@ -445,22 +453,32 @@ function nameForm(save: SaveData, label: string): string {
   return `<div class="nameform"><label>${label}</label><div><input type="text" class="name" data-act="name" maxlength="${NAME_MAX}" placeholder="Dein Name" value="${esc(save.playerName)}" autocomplete="nickname" spellcheck="false"><button class="btn hot" data-act="setname">OK</button></div></div>`;
 }
 
-function boardList(id: BoardId, list: BoardEntry[], me: string): string {
-  if (!list.length) return `<div class="muted">${id === 'endless' ? 'Noch kein Endlos-Flug.' : 'Noch keine Einträge.'}</div>`;
+function boardList(id: OnlineBoardId, list: BoardEntry[], me: string): string {
+  const empty: Record<OnlineBoardId, string> = {
+    height: 'Noch keine Einträge.', endless: 'Noch kein Endlos-Flug.',
+    edge: 'Noch niemand hat den Rand erreicht.', completion: 'Noch keine Einträge.',
+  };
+  if (!list.length) return `<div class="muted">${empty[id]}</div>`;
   const lc = me.toLowerCase();
   return `<ol class="board">${list
     .map((e, i) => {
-      const sub = id === 'endless' ? `Sektor ${e.sector ?? 1} · Start #${e.run}` : `Start #${e.run}`;
-      return `<li class="${e.name.toLowerCase() === lc ? 'me' : ''}"><em>${i + 1}</em><span>${esc(e.name)}<small>${sub}</small></span><b>${esc(fmtAlt(e.score))}</b></li>`;
+      let sub =
+        id === 'endless' ? `Sektor ${e.sector ?? 1} · Start #${e.run}` :
+        id === 'height' ? `Start #${e.run}` : '';
+      if (e.legacy) sub += ' · LEGACY';
+      const val =
+        id === 'edge' ? `${e.score} ${e.score === 1 ? 'Start' : 'Starts'}` :
+        id === 'completion' ? `${e.score.toFixed(1)} %` : fmtAlt(e.score);
+      return `<li class="${e.name.toLowerCase() === lc && !e.legacy ? 'me' : ''}"><em>${i + 1}</em><span>${esc(e.name)}${sub ? `<small>${sub}</small>` : ''}</span><b>${esc(val)}</b></li>`;
     })
     .join('')}</ol>`;
 }
 
 function boardHtml(save: SaveData, ui: UIState): string {
   const online = onlineEnabled && ui.boardScope === 'online';
-  const b: Partial<Boards> = online ? ui.online.boards : loadBoards();
+  const b: Partial<OnlineBoards> = online ? ui.online.boards : loadBoards();
   const edge = edgeReached(save);
-  const list = (id: BoardId) => {
+  const list = (id: OnlineBoardId) => {
     if (online && ui.online.state === 'loading' && !b[id]) return '<div class="muted">Lade …</div>';
     if (online && ui.online.state === 'error') return '<div class="muted">Online-Rangliste gerade nicht erreichbar.</div>';
     return boardList(id, b[id] ?? [], save.playerName);
@@ -482,8 +500,11 @@ function boardHtml(save: SaveData, ui: UIState): string {
         ${edge || online ? list('endless') : '<div class="muted">Erreiche den <b>Rand der Karte</b>, um den Endlos-Modus freizuschalten.</div>'}
         ${edge ? `<div class="settings" style="margin-top:10px"><label class="check"><input type="checkbox" data-act="autoendless" ${save.settings.autoEndless ? 'checked' : ''}><i></i>Am Rand immer endlos weiterfliegen (ohne Nachfrage)</label></div>` : ''}
       </div>
+      ${online ? `
+      <div><h3>SPEEDRUN <span class="muted">· wenigste Starts bis zum Rand der Karte</span></h3>${list('edge')}</div>
+      <div><h3>SAMMLER <span class="muted">· Spielfortschritt: Upgrades, Erfolge, Artefakte, Module, Lackierungen, Schichten</span></h3>${list('completion')}</div>` : ''}
     </div>
-    <div class="muted small" style="margin-top:12px">${online ? 'Weltweite Rangliste aller Spieler.' : 'Diese Liste wird in diesem Browser gespeichert.'} Jeder Name steht nur mit seinem besten Flug drin.</div>
+    <div class="muted small" style="margin-top:12px">${online ? 'Weltweite Rangliste aller Spieler. Jeder Flug wird auf dem Server nachgespielt und erst dann gewertet. LEGACY: Eintrag aus der Zeit vor dem Spielserver, ungeprüft.' : 'Diese Liste wird in diesem Browser gespeichert.'} Jeder Name steht nur mit seinem besten Eintrag drin.</div>
   </div>`;
 }
 

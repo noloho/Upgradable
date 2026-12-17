@@ -1,5 +1,19 @@
 // Keyboard + pointer input for the flight.
 
+/** What one simulation step of a flight sees of the input (live from Input, or from a recording). */
+export interface FlightInput {
+  left: boolean;
+  right: boolean;
+  boost: boolean;
+  cut: boolean;
+  pointerDown: boolean;
+  /** Pointer went down since the last step. */
+  clicked: boolean;
+  /** Pointer position in world units (already converted from screen pixels). */
+  pointerX: number;
+  wasPressed(...codes: string[]): boolean;
+}
+
 export class Input {
   keys = new Set<string>();
   pressed = new Set<string>(); // edge-triggered, cleared each frame by consume()

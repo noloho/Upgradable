@@ -42,7 +42,7 @@ export function simulate(maxRuns = 400, skill = 0.5, log = (s: string) => consol
         if (sh.shockLeft > 0 && (crowd >= 3 || (threat && threat.big))) fake.keys.add('KeyE');
         vmax = Math.max(vmax, run.ship.vy);
       }
-      run.update(dt, fake, (x: number) => x);
+      run.update(dt, fake);
       if (run.phase !== 'countdown') fake.keys.clear();
     }
     const r = run.result();

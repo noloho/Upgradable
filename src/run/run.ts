@@ -6,9 +6,11 @@ import { LAYERS, LAYER_START, layerIndexAt, physicsAt, unitsToMeters } from '../
 import { ARTIFACTS, ARTIFACT_BY_ID } from '../data/artifacts';
 import { TRAIL_BY_ID } from '../data/modules';
 import { ENEMIES } from './enemies';
-import type { Input } from './input';
+import type { FlightInput } from './input';
+import { seededRandom } from '../dmath';
 import type { Bullet, Enemy, Floater, Missile, Particle, Pickup, PickupKind, RunResult } from './types';
-import { chance, clamp, fmt, fmtAlt, pick, rand, weighted } from '../util';
+import { chance, clamp, fmt, fmtAlt, pick, rand, random, useRandom, weighted } from '../util';
+import * as dm from '../dmath';
 
 export const FIELD_W = 720;
 export const HALF_W = FIELD_W / 2;
@@ -143,11 +145,35 @@ export class Run {
   private fireT = 0;
   private missileT = 1;
   private lastDir = 0;
-  trailColors: string[];
+  trailColors: string[] = [];
   private seed = 1;
+  /** This flight's own random generator: same seed + same inputs = same flight (server replay). */
+  private rng: () => number;
 
-  constructor(public save: SaveData, public stats: Stats, public edgeChoice: EdgeChoice = 'endless') {
+  /** Run `f` with this flight's random generator as the game's random source. */
+  private withRng<T>(f: () => T): T {
+    const prev = useRandom(this.rng);
+    try {
+      return f();
+    } finally {
+      useRandom(prev);
+    }
+  }
+
+  constructor(
+    public save: SaveData,
+    public stats: Stats,
+    public edgeChoice: EdgeChoice = 'endless',
+    seed: string = String(Math.random()),
+  ) {
+    this.rng = seededRandom(seed);
+    this.withRng(() => this.init());
+  }
+
+  private init() {
     const sh = this.ship;
+    const stats = this.stats;
+    const save = this.save;
     sh.maxHp = sh.hp = stats.hp;
     sh.maxShield = sh.shield = stats.shield;
     sh.maxFuel = sh.fuel = stats.fuel;
@@ -197,8 +223,12 @@ export class Run {
 
   // ───────────────────────── update ─────────────────────────
 
-  update(dt: number, input: Input, screenToWorldX: (px: number) => number) {
+  update(dt: number, input: FlightInput) {
     if (this.paused || this.phase === 'done') return;
+    this.withRng(() => this.step(dt, input));
+  }
+
+  private step(dt: number, input: FlightInput) {
     if (this.edgePrompt) {
       this.edgePromptT += dt;
       if (this.edgePromptT > 0.6) {
@@ -211,13 +241,13 @@ export class Run {
     this.time += dt;
     this.phaseT += dt;
     if (this.phase === 'countdown') this.updateCountdown(dt, input);
-    else this.updateFlight(dt, input, screenToWorldX);
+    else this.updateFlight(dt, input);
     this.updateWingmanPos(dt);
     this.updateFx(dt);
   }
 
   /** The world already moves while you wait – time your launch with the patterns. */
-  private updateCountdown(dt: number, input: Input) {
+  private updateCountdown(dt: number, input: FlightInput) {
     this.updateEnemies(dt);
     this.updatePickups(dt);
     const go = input.wasPressed('Space', 'Enter', 'KeyW', 'ArrowUp') || input.clicked;
@@ -249,7 +279,7 @@ export class Run {
     const skipY = this.skipFor(q, this.perfect);
     if (skipY > 120) {
       // catapult: fly a straight line over the early layers, then hand over at normal launch speed
-      const dur = clamp(0.9 + 0.5 * Math.log10(1 + skipY / 100), 1, 2.6);
+      const dur = clamp(0.9 + 0.5 * dm.log10(1 + skipY / 100), 1, 2.6);
       const T = clamp(Math.min(dur, (2 * skipY) / (2.5 * v0)), 0.4, dur);
       this.skip = { to: skipY, t: 0, dur: T, vs: (2 * skipY) / T - v0, v0, boosterT: s.boosterTime, perfectT: this.perfectT };
       this.perfectT = 0;
@@ -272,14 +302,14 @@ export class Run {
     }
   }
 
-  private updateFlight(dt: number, input: Input, screenToWorldX: (px: number) => number) {
+  private updateFlight(dt: number, input: FlightInput) {
     const s = this.stats;
     const sh = this.ship;
     const ph = physicsAt(sh.y);
     const alive = !sh.dead;
 
     if (this.skip) {
-      this.updateCatapult(dt, input, screenToWorldX);
+      this.updateCatapult(dt, input);
       return;
     }
 
@@ -287,7 +317,7 @@ export class Run {
     let dir = 0;
     if (alive) {
       dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-      if (input.pointerDown && dir === 0) dir = clamp((screenToWorldX(input.pointerX) - sh.x) / 50, -1, 1);
+      if (input.pointerDown && dir === 0) dir = clamp((input.pointerX - sh.x) / 50, -1, 1);
     }
     const sign = Math.sign(Math.round(dir * 10));
     if (sign !== 0) {
@@ -449,12 +479,12 @@ export class Run {
     }
   }
 
-  private updateCatapult(dt: number, input: Input, screenToWorldX: (px: number) => number) {
+  private updateCatapult(dt: number, input: FlightInput) {
     const sh = this.ship;
     const k = this.skip!;
     // a little steering so it does not feel like a cutscene
     let dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    if (input.pointerDown && dir === 0) dir = clamp((screenToWorldX(input.pointerX) - sh.x) / 50, -1, 1);
+    if (input.pointerDown && dir === 0) dir = clamp((input.pointerX - sh.x) / 50, -1, 1);
     sh.vx += clamp(dir * 200 - sh.vx, -900 * dt, 900 * dt);
     sh.x = clamp(sh.x + sh.vx * dt, -HALF_W + 20, HALF_W - 20);
     sh.tilt = clamp(sh.vx / 260, -1, 1);
@@ -495,6 +525,10 @@ export class Run {
 
   /** Fly on past the edge: a full tank as reward, then it only gets harder. */
   chooseEndless() {
+    this.withRng(() => this.goEndless());
+  }
+
+  private goEndless() {
     const sh = this.ship;
     this.edgePrompt = false;
     this.edgeDecided = true;
@@ -509,6 +543,10 @@ export class Run {
 
   /** End the flight at the edge of the map. */
   land() {
+    this.withRng(() => this.landNow());
+  }
+
+  private landNow() {
     this.edgePrompt = false;
     this.edgeDecided = true;
     if (this.phase !== 'flight') return;
@@ -544,14 +582,14 @@ export class Run {
     const r2 = s.shockRadius * s.shockRadius;
     for (const e of this.enemies) {
       if (e.dead) continue;
-      if ((e.x - sh.x) ** 2 + (e.y - sh.y) ** 2 > (s.shockRadius + e.r) ** 2) continue;
+      if (dm.sq(e.x - sh.x) + dm.sq(e.y - sh.y) > dm.sq(s.shockRadius + e.r)) continue;
       if (e.big) this.damageEnemy(e, e.maxHp * s.shockBig, false);
       else {
         this.killEnemy(e, true);
         this.shockKills++;
       }
     }
-    for (const b of this.bullets) if (b.enemy && (b.x - sh.x) ** 2 + (b.y - sh.y) ** 2 < r2) b.life = 0;
+    for (const b of this.bullets) if (b.enemy && dm.sq(b.x - sh.x) + dm.sq(b.y - sh.y) < r2) b.life = 0;
   }
 
   // ───────────────────────── spawning ─────────────────────────
@@ -610,7 +648,7 @@ export class Run {
     const d = ENEMIES[type];
     if (!d) return;
     const sec = this.endless && y >= EDGE_Y ? Math.floor((y - EDGE_Y) / SECTOR) : 0;
-    const hpMul = Math.pow(1.55, li) * Math.pow(1.22, sec);
+    const hpMul = dm.pow(1.55, li) * dm.pow(1.22, sec);
     let x = rand(-HALF_W + d.r, HALF_W - d.r);
     let vx = rand(d.speed[0], d.speed[1]);
     if (d.behaviour === 'drift' || d.behaviour === 'orbit' || d.behaviour === 'ghost') {
@@ -620,15 +658,15 @@ export class Run {
     } else if (chance(0.5)) vx = -vx;
     this.enemies.push({
       type, x, y, vx, vy: rand(d.vy[0], d.vy[1]), r: d.r,
-      hp: d.hp * hpMul, maxHp: d.hp * hpMul, dmg: d.dmg * Math.pow(1.3, li) * Math.pow(1.12, sec), reward: d.reward * Math.pow(1.4, li) * Math.pow(1.15, sec),
+      hp: d.hp * hpMul, maxHp: d.hp * hpMul, dmg: d.dmg * dm.pow(1.3, li) * dm.pow(1.12, sec), reward: d.reward * dm.pow(1.4, li) * dm.pow(1.15, sec),
       rot: rand(0, Math.PI * 2), spin: rand(-2, 2), hitFlash: 0, fireT: rand(0.5, 2), big: !!d.big,
       seed: this.seed++, dead: false,
     });
   }
 
   private spawnScrap(li: number, x: number, y: number) {
-    const n = 3 + Math.floor(Math.random() * 4);
-    const v = 1.2 * Math.pow(1.4, li);
+    const n = 3 + Math.floor(random() * 4);
+    const v = 1.2 * dm.pow(1.4, li);
     for (let i = 0; i < n; i++) this.addPickup('scrap', x + rand(-30, 30), y + rand(-30, 30), v);
   }
 
@@ -652,7 +690,7 @@ export class Run {
       e.rot += e.spin * dt;
       switch (d.behaviour) {
         case 'float':
-          e.x += (e.vx + Math.sin(this.time * 1.5 + e.seed) * 20) * dt;
+          e.x += (e.vx + dm.sin(this.time * 1.5 + e.seed) * 20) * dt;
           break;
         case 'dive':
           if (flying && e.y < this.camTop && e.y > sh.y) e.vx += clamp(sh.x - e.x, -1, 1) * 140 * dt;
@@ -665,18 +703,18 @@ export class Run {
             e.fireT -= dt;
             if (e.fireT <= 0) {
               e.fireT = 1 / d.fireRate + rand(0, 0.6);
-              const ang = Math.atan2(sh.x - e.x, sh.y - e.y);
+              const ang = dm.atan2(sh.x - e.x, sh.y - e.y);
               const n = e.big ? 3 : 1;
               for (let i = 0; i < n; i++) {
                 const a = ang + (i - (n - 1) / 2) * 0.25;
-                this.bullets.push({ x: e.x, y: e.y - e.r * 0.5, vx: Math.sin(a) * 260, vy: Math.cos(a) * 260, dmg: e.dmg * 0.4, life: 4, crit: false, enemy: true });
+                this.bullets.push({ x: e.x, y: e.y - e.r * 0.5, vx: dm.sin(a) * 260, vy: dm.cos(a) * 260, dmg: e.dmg * 0.4, life: 4, crit: false, enemy: true });
               }
             }
           }
           break;
         case 'ghost':
           e.x += e.vx * dt;
-          e.vx += Math.sin(this.time * 3 + e.seed) * 300 * dt;
+          e.vx += dm.sin(this.time * 3 + e.seed) * 300 * dt;
           if (Math.abs(e.x) > HALF_W + 200) e.dead = true;
           break;
         default:
@@ -766,13 +804,13 @@ export class Run {
     if (this.fireT <= 0) {
       this.fireT = Math.max(0, this.fireT + 1 / s.fireRate);
       const best = this.nearestAbove(sh.x, sh.y, targets);
-      const aim = best ? clamp(Math.atan2(best.x - sh.x, best.y - sh.y), -0.6, 0.6) : 0;
+      const aim = best ? clamp(dm.atan2(best.x - sh.x, best.y - sh.y), -0.6, 0.6) : 0;
       const n = s.barrels;
       for (let i = 0; i < n; i++) {
         const a = aim + (i - (n - 1) / 2) * 0.1;
-        const crit = Math.random() < s.crit;
+        const crit = random() < s.crit;
         this.bullets.push({
-          x: sh.x + Math.sin(a) * 18, y: sh.y + 22, vx: Math.sin(a) * 1000 + sh.vx * 0.2, vy: Math.cos(a) * 1000 + Math.max(0, sh.vy),
+          x: sh.x + dm.sin(a) * 18, y: sh.y + 22, vx: dm.sin(a) * 1000 + sh.vx * 0.2, vy: dm.cos(a) * 1000 + Math.max(0, sh.vy),
           dmg: s.damage * (crit ? 2.5 : 1), life: 1.1, crit, enemy: false,
         });
       }
@@ -789,8 +827,8 @@ export class Run {
         if (w.fireT < 0) w.fireT = 0;
         const t = this.nearestAbove(w.x, w.y, targets, false);
         if (t) {
-          const a = Math.atan2(t.x - w.x, t.y - w.y);
-          this.bullets.push({ x: w.x, y: w.y, vx: Math.sin(a) * 900, vy: Math.cos(a) * 900 + Math.max(0, sh.vy), dmg: s.damage * s.wingmanDmg, life: 1.1, crit: false, enemy: false });
+          const a = dm.atan2(t.x - w.x, t.y - w.y);
+          this.bullets.push({ x: w.x, y: w.y, vx: dm.sin(a) * 900, vy: dm.cos(a) * 900 + Math.max(0, sh.vy), dmg: s.damage * s.wingmanDmg, life: 1.1, crit: false, enemy: false });
           this.shotsFired++;
         }
       }
@@ -804,7 +842,7 @@ export class Run {
         const sorted = [...targets].sort((a, b) => b.hp - a.hp);
         for (let i = 0; i < s.missileCount; i++) {
           const side = i % 2 === 0 ? -1 : 1;
-          const crit = Math.random() < s.crit;
+          const crit = random() < s.crit;
           this.missiles.push({ x: sh.x + side * 14, y: sh.y, vx: side * 220, vy: sh.vy + 100, dmg: s.missileDamage * (crit ? 2.5 : 1), life: 3.5, target: sorted[i % sorted.length] });
         }
         this.shotsFired += s.missileCount;
@@ -816,7 +854,7 @@ export class Run {
       let best: Enemy | null = null;
       let bestD = 650 * 650;
       for (const e of targets) {
-        const dd = (e.x - sh.x) ** 2 + (e.y - sh.y) ** 2;
+        const dd = dm.sq(e.x - sh.x) + dm.sq(e.y - sh.y);
         if (dd < bestD) {
           bestD = dd;
           best = e;
@@ -835,8 +873,8 @@ export class Run {
     const w = this.wingman;
     if (!w.on) return;
     w.a += dt * 2.2;
-    w.x = this.ship.x + Math.cos(w.a) * 40;
-    w.y = this.ship.y + 8 + Math.sin(w.a) * 14;
+    w.x = this.ship.x + dm.cos(w.a) * 40;
+    w.y = this.ship.y + 8 + dm.sin(w.a) * 14;
   }
 
   private updateProjectiles(dt: number) {
@@ -847,7 +885,7 @@ export class Run {
       b.life -= dt;
       if (b.life <= 0) continue;
       if (b.enemy) {
-        if (!sh.dead && (b.x - sh.x) ** 2 + (b.y - sh.y) ** 2 < (SHIP_R + 5) ** 2) {
+        if (!sh.dead && dm.sq(b.x - sh.x) + dm.sq(b.y - sh.y) < dm.sq(SHIP_R + 5)) {
           b.life = 0;
           this.damageShip(b.dmg);
         }
@@ -855,7 +893,7 @@ export class Run {
       }
       for (const e of this.enemies) {
         if (e.dead) continue;
-        if ((b.x - e.x) ** 2 + (b.y - e.y) ** 2 < (e.r + 4) ** 2) {
+        if (dm.sq(b.x - e.x) + dm.sq(b.y - e.y) < dm.sq(e.r + 4)) {
           b.life = 0;
           this.damageEnemy(e, b.dmg, b.crit);
           this.sparks(b.x, b.y, b.crit ? '#ffd54a' : '#bff6ff', 3);
@@ -874,11 +912,11 @@ export class Run {
       if (m.target) {
         const dx = m.target.x - m.x;
         const dy = m.target.y - m.y;
-        const d = Math.hypot(dx, dy) || 1;
+        const d = dm.hypot(dx, dy) || 1;
         m.vx += (dx / d) * 2600 * dt;
         m.vy += (dy / d) * 2600 * dt;
       } else m.vy += 1500 * dt;
-      const rel = Math.hypot(m.vx, m.vy - sh.vy) || 1;
+      const rel = dm.hypot(m.vx, m.vy - sh.vy) || 1;
       const cap = 950;
       if (rel > cap) {
         m.vx *= cap / rel;
@@ -889,11 +927,11 @@ export class Run {
       if (chance(0.6)) this.particles.push({ x: m.x, y: m.y, vx: rand(-20, 20), vy: rand(-20, 20), life: 0.35, max: 0.35, size: 2, color: '#ffc27a', grow: 0 });
       for (const e of this.enemies) {
         if (e.dead) continue;
-        if ((m.x - e.x) ** 2 + (m.y - e.y) ** 2 < (e.r + 6) ** 2) {
+        if (dm.sq(m.x - e.x) + dm.sq(m.y - e.y) < dm.sq(e.r + 6)) {
           m.life = 0;
           this.damageEnemy(e, m.dmg, false);
           this.explode(m.x, m.y, 14, '#ffc95c');
-          for (const o of this.enemies) if (o !== e && !o.dead && (o.x - m.x) ** 2 + (o.y - m.y) ** 2 < 60 * 60) this.damageEnemy(o, m.dmg * 0.4, false);
+          for (const o of this.enemies) if (o !== e && !o.dead && dm.sq(o.x - m.x) + dm.sq(o.y - m.y) < 60 * 60) this.damageEnemy(o, m.dmg * 0.4, false);
           break;
         }
       }
@@ -913,7 +951,7 @@ export class Run {
       p.t += dt;
       const dx = sh.x - p.x;
       const dy = sh.y - p.y;
-      const d = Math.hypot(dx, dy);
+      const d = dm.hypot(dx, dy);
       if (flying && p.kind !== 'ring' && !sh.dead && d < s.magnet + p.r) {
         // stronger magnets also pull harder the closer things get
         const pull = (900 + Math.abs(sh.vy) * 3) * s.magnetPull * (1 + (s.magnetPull - 1) * 0.5 * (1 - d / (s.magnet + p.r)));
@@ -977,7 +1015,7 @@ export class Run {
       case 'ring': {
         sh.vy += 70 + Math.abs(sh.vy) * 0.08;
         this.rings++;
-        this.creditsPickups += 5 * Math.pow(1.4, this.layer) * s.creditMul;
+        this.creditsPickups += 5 * dm.pow(1.4, this.layer) * s.creditMul;
         this.events.push('ring');
         this.addFloater(p.x, p.y + 20, 'BOOST', '#7fe7ff');
         this.sparks(p.x, p.y, '#7fe7ff', 18);
@@ -1009,7 +1047,7 @@ export class Run {
     for (const e of this.enemies) {
       if (e.dead || e.type === 'ghost') continue;
       const rr = e.r + SHIP_R - 4;
-      if ((e.x - sh.x) ** 2 + (e.y - sh.y) ** 2 > rr * rr) continue;
+      if (dm.sq(e.x - sh.x) + dm.sq(e.y - sh.y) > rr * rr) continue;
       if (s.reserveRam && sh.reserveT > 0) {
         // Salve: plough through – small things die, big ones take a beating, no damage, no slow-down
         if (e.big) {
@@ -1114,7 +1152,7 @@ export class Run {
       const a = rand(0, Math.PI * 2);
       const sp = rand(40, 200) * (r / 20);
       this.particles.push({
-        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp + this.ship.vy * 0.5, life: rand(0.3, 0.8), max: 0.8,
+        x, y, vx: dm.cos(a) * sp, vy: dm.sin(a) * sp + this.ship.vy * 0.5, life: rand(0.3, 0.8), max: 0.8,
         size: Math.round(rand(1, 3) * Math.max(1, r / 25)), color: i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? color : '#a8432a', grow: -1,
       });
     }
@@ -1124,7 +1162,7 @@ export class Run {
     for (let i = 0; i < n; i++) {
       const a = rand(0, Math.PI * 2);
       const sp = rand(50, 200);
-      this.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp + this.ship.vy * 0.7, life: rand(0.15, 0.4), max: 0.4, size: 1, color, grow: 0 });
+      this.particles.push({ x, y, vx: dm.cos(a) * sp, vy: dm.sin(a) * sp + this.ship.vy * 0.7, life: rand(0.15, 0.4), max: 0.4, size: 1, color, grow: 0 });
     }
   }
 
@@ -1171,6 +1209,10 @@ export class Run {
   // ───────────────────────── result ─────────────────────────
 
   result(): RunResult {
+    return this.withRng(() => this.buildResult());
+  }
+
+  private buildResult(): RunResult {
     let bonusCredits = 0;
     let bonusDust = 0;
     for (const li of this.newLayers) {
